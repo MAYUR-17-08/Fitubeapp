@@ -121,7 +121,7 @@ object YouTubeHelper {
         return try {
             val q = URLEncoder.encode(query, "UTF-8")
             val durationParam = if (singleTracksOnly) "&videoDuration=medium" else ""
-            val apiUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=25&regionCode=IN$durationParam&q=$q&key=$YT_API_KEY"
+            val apiUrl = "https://www.googleapis.com/youtube/v3/search?videoEmbeddable=true&part=snippet&type=video&videoCategoryId=10&maxResults=25&regionCode=IN$durationParam&q=$q&key=$YT_API_KEY"
             val req = Request.Builder().url(apiUrl).build()
             val body = httpClient.newCall(req).execute().body?.string() ?: return emptyList()
             val items = JSONObject(body).optJSONArray("items") ?: return emptyList()
