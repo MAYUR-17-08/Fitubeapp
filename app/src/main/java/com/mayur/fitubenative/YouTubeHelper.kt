@@ -1,11 +1,14 @@
 package com.mayur.fitubenative
 
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.util.concurrent.TimeUnit
 
@@ -19,13 +22,30 @@ data class SongItem(
 class OkHttpDownloader : Downloader() {
     private val client = OkHttpClient.Builder()
         .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(30, TimeUnit.SECONDS)
         .build()
 
     override fun execute(request: org.schabi.newpipe.extractor.downloader.Request): Response {
-        val reqBuilder = Request.Builder().url(request.url())
+        val httpMethod = request.httpMethod()
+        val dataToSend = request.dataToSend()
+
+        val reqBody = when {
+            dataToSend != null -> dataToSend.toRequestBody(null)
+            httpMethod == "POST" -> ByteArray(0).toRequestBody(null)
+            else -> null
+        }
+
+        val reqBuilder = Request.Builder()
+            .url(request.url())
+            .method(httpMethod, reqBody)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0")
+            .header("Accept-Language", "en-US,en;q=0.9")
+
         request.headers().forEach { (k, list) ->
+            reqBuilder.removeHeader(k)
             list.forEach { v -> reqBuilder.addHeader(k, v) }
         }
+
         val resp = client.newCall(reqBuilder.build()).execute()
         val body = resp.body?.string() ?: ""
         return Response(resp.code, resp.message, resp.headers.toMultimap(), body, resp.request.url.toString())
@@ -37,7 +57,7 @@ object YouTubeHelper {
 
     fun init() {
         if (!initialized) {
-            NewPipe.init(OkHttpDownloader())
+            NewPipe.init(OkHttpDownloader(), Localization("en", "IN"))
             initialized = true
         }
     }
