@@ -1,15 +1,16 @@
 package com.mayur.fitubenative
 
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 data class SongItem(
@@ -54,11 +55,30 @@ class OkHttpDownloader : Downloader() {
 
 object YouTubeHelper {
     private var initialized = false
+    private val suggestClient = OkHttpClient()
 
     fun init() {
         if (!initialized) {
             NewPipe.init(OkHttpDownloader(), Localization("en", "IN"))
             initialized = true
+        }
+    }
+
+    fun getSuggestions(query: String): List<String> {
+        return try {
+            val q = URLEncoder.encode(query, "UTF-8")
+            val req = Request.Builder()
+                .url("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$q")
+                .build()
+            val body = suggestClient.newCall(req).execute().body?.string() ?: return emptyList()
+            val arr = JSONArray(body).getJSONArray(1)
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                list.add(arr.getString(i))
+            }
+            list
+        } catch (e: Exception) {
+            emptyList()
         }
     }
 
