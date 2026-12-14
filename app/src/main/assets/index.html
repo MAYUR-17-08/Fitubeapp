@@ -144,9 +144,14 @@
   .queue-panel { display: none; flex: 1; overflow-y: auto; margin-bottom: 12px; }
   .queue-panel.show { display: block; }
   .loader { text-align: center; padding: 30px; color: var(--text-secondary); font-size: 14px; }
+
+  /* Hidden 1x1 YouTube Official Engine container */
+  #ytPlayerHost { position: fixed; width: 1px; height: 1px; opacity: 0.01; pointer-events: none; bottom: 0; left: 0; }
 </style>
 </head>
 <body>
+
+  <div id="ytPlayerHost"><div id="ytPlayer"></div></div>
 
   <header>
     <div class="logo">
@@ -323,7 +328,81 @@
     </div>
   </div>
 
+<script src="https://www.youtube.com/iframe_api"></script>
 <script>
+  let ytPlayer = null;
+  let ytReady = false;
+  let pendingVideoId = null;
+
+  function onYouTubeIframeAPIReady() {
+    ytPlayer = new YT.Player('ytPlayer', {
+      height: '1',
+      width: '1',
+      playerVars: {
+        autoplay: 1,
+        controls: 0,
+        disablekb: 1,
+        fs: 0,
+        iv_load_policy: 3,
+        playsinline: 1,
+        origin: 'https://www.youtube.com'
+      },
+      events: {
+        onReady: () => {
+          ytReady = true;
+          if (pendingVideoId) {
+            ytPlayer.loadVideoById(pendingVideoId);
+            pendingVideoId = null;
+          }
+        },
+        onStateChange: (e) => {
+          const playing = (e.data === YT.PlayerState.PLAYING);
+          const pauseSvg = '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>';
+          const playSvg = '<path d="M8 5v14l11-7z"/>';
+          document.getElementById('miniPlayIcon').innerHTML = playing ? pauseSvg : playSvg;
+          document.getElementById('fpPlayIcon').innerHTML = playing ? pauseSvg : playSvg;
+
+          if (currentIndex >= 0 && queue[currentIndex]) {
+            const t = queue[currentIndex];
+            if (playing) {
+              document.getElementById('miniArtist').innerText = t.artist;
+              document.getElementById('fpArtist').innerText = t.artist;
+            }
+            AndroidBridge.updateNotification(t.title, t.artist, playing);
+          }
+
+          if (e.data === YT.PlayerState.ENDED) {
+            if (isRepeat && currentIndex >= 0) playTrack(queue[currentIndex], false);
+            else playNext();
+          }
+        },
+        onError: () => {
+          document.getElementById('miniArtist').innerText = 'Skipping restricted track...';
+          setTimeout(() => playNext(), 1200);
+        }
+      }
+    });
+  }
+
+  setInterval(() => {
+    if (ytReady && ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+      const dur = ytPlayer.getDuration() || 0;
+      const cur = ytPlayer.getCurrentTime() || 0;
+      if (dur > 0) {
+        const pct = (cur / dur) * 100;
+        document.getElementById('seekBar').value = pct;
+        document.getElementById('miniProgress').style.width = pct + '%';
+        document.getElementById('currTime').innerText = formatTime(cur);
+        document.getElementById('durTime').innerText = formatTime(dur);
+      }
+    }
+  }, 700);
+
+  function extractVideoId(url) {
+    const m = String(url || '').match(/(?:v=|youtu\.be\/|shorts\/)([A-Za-z0-9_-]{11})/);
+    return m ? m[1] : null;
+  }
+
   const bridgeCallbacks = {};
   let cbCounter = 0;
 
@@ -343,47 +422,19 @@
     });
   }
 
+  function callBridgeRadio(title, artist) {
+    return new Promise((resolve) => {
+      const id = 'cb_' + (++cbCounter);
+      bridgeCallbacks[id] = resolve;
+      AndroidBridge.getRadioTracks(title, artist, id);
+    });
+  }
+
   function resolveBridge(id, data) {
     if (bridgeCallbacks[id]) {
       bridgeCallbacks[id](data);
       delete bridgeCallbacks[id];
     }
-  }
-
-  function onNativePlayState(playing) {
-    const pauseSvg = '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>';
-    const playSvg = '<path d="M8 5v14l11-7z"/>';
-    document.getElementById('miniPlayIcon').innerHTML = playing ? pauseSvg : playSvg;
-    document.getElementById('fpPlayIcon').innerHTML = playing ? pauseSvg : playSvg;
-  }
-
-  function onNativeStreamReady(artist, wasRadioBuilt, relatedList) {
-    document.getElementById('miniArtist').innerText = artist;
-    if (wasRadioBuilt && Array.isArray(relatedList) && relatedList.length > 0 && currentIndex >= 0) {
-      const currentSong = queue[currentIndex];
-      queue = [currentSong, ...relatedList.filter(r => r.url !== currentSong.url)];
-      currentIndex = 0;
-      renderQueuePanel();
-    }
-  }
-
-  function onNativeStreamError(msg) {
-    document.getElementById('miniArtist').innerText = msg;
-  }
-
-  function onNativeProgress(cur, dur) {
-    if (dur > 0) {
-      const pct = (cur / dur) * 100;
-      document.getElementById('seekBar').value = pct;
-      document.getElementById('miniProgress').style.width = pct + '%';
-      document.getElementById('currTime').innerText = formatTime(cur);
-      document.getElementById('durTime').innerText = formatTime(dur);
-    }
-  }
-
-  function onNativeTrackEnded() {
-    if (isRepeat && currentIndex >= 0) playTrack(queue[currentIndex], false);
-    else playNext();
   }
 
   let homeTracks = [];
@@ -462,12 +513,15 @@
     loadHome(mood);
   }
 
-  function playTrack(track, buildRadio = false) {
+  async function playTrack(track, buildRadio = false) {
     if (!track) return;
+    const vid = extractVideoId(track.url);
+    if (!vid) return;
+
     document.getElementById('miniPlayer').classList.add('visible');
     document.getElementById('miniThumb').src = track.img;
     document.getElementById('miniTitle').innerText = track.title;
-    document.getElementById('miniArtist').innerText = buildRadio ? "Starting Radio..." : "Connecting audio...";
+    document.getElementById('miniArtist').innerText = "Playing via YouTube...";
 
     document.getElementById('fpArt').src = track.img;
     document.getElementById('fpTitle').innerText = track.title;
@@ -475,17 +529,36 @@
 
     updateLikeIcon(track.url);
     renderQueuePanel();
-    AndroidBridge.playSong(track.url, track.title, track.artist, track.img, buildRadio);
+    AndroidBridge.updateNotification(track.title, track.artist, true);
+
+    if (ytReady && ytPlayer) {
+      ytPlayer.loadVideoById(vid);
+    } else {
+      pendingVideoId = vid;
+    }
+
+    if (buildRadio) {
+      const related = await callBridgeRadio(track.title, track.artist);
+      if (Array.isArray(related) && related.length > 0 && currentIndex >= 0) {
+        const currentSong = queue[currentIndex];
+        queue = [currentSong, ...related.filter(r => r.url !== currentSong.url)];
+        currentIndex = 0;
+        renderQueuePanel();
+      }
+    }
   }
 
   function playFromList(index) {
     currentIndex = index;
-    // If user reaches end of radio queue, fetch fresh recommendations from this track
     const shouldRefreshRadio = (index >= queue.length - 1);
     playTrack(queue[currentIndex], shouldRefreshRadio);
   }
 
-  function togglePlay() { AndroidBridge.togglePlay(); }
+  function togglePlay() {
+    if (!ytReady || !ytPlayer) return;
+    if (ytPlayer.getPlayerState() === YT.PlayerState.PLAYING) ytPlayer.pauseVideo();
+    else ytPlayer.playVideo();
+  }
 
   function playNext() {
     if (!queue.length) return;
@@ -500,7 +573,10 @@
   }
 
   document.getElementById('seekBar').addEventListener('input', (e) => {
-    AndroidBridge.seekToPercent(parseFloat(e.target.value));
+    if (ytReady && ytPlayer && ytPlayer.getDuration() > 0) {
+      const target = (parseFloat(e.target.value) / 100) * ytPlayer.getDuration();
+      ytPlayer.seekTo(target, true);
+    }
   });
 
   function formatTime(sec) {
@@ -696,7 +772,7 @@
     searchHistory = [query, ...searchHistory.filter(x => x !== query)].slice(0, 8);
     localStorage.setItem('fitube_history', JSON.stringify(searchHistory));
 
-    const results = await callBridgeSearch(query);
+    const results = await callBridgeSearch(query, false);
     if (!Array.isArray(results)) {
       document.getElementById('searchResultsList').innerHTML = `<div class="loader">${esc(results.error || 'Search failed')}</div>`;
       return;
@@ -714,7 +790,6 @@
     `).join('');
   }
 
-  // YT Music behavior: tapping a searched song starts a Radio queue of recommended related tracks!
   function playSearchIdx(index) {
     const selectedSong = lastSearchResults[index];
     if (!selectedSong) return;
