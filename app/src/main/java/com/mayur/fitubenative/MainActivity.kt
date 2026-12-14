@@ -16,6 +16,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -61,6 +62,9 @@ class MainActivity : AppCompatActivity() {
                     if (state == Player.STATE_ENDED) {
                         evalJs("onNativeTrackEnded()")
                     }
+                }
+                override fun onPlayerError(error: PlaybackException) {
+                    evalJs("onNativeStreamError(${JSONObject.quote("Stream error: " + (error.message ?: "Retry"))})")
                 }
             })
             startProgressSync()
@@ -125,11 +129,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun playSong(url: String, title: String, artist: String, thumb: String) {
+        fun playSong(url: String, title: String, artist: String, thumb: String, buildRadio: Boolean) {
             scope.launch {
                 try {
-                    val streamUrl = withContext(Dispatchers.IO) { YouTubeHelper.getAudioStreamUrl(url) }
-                    if (streamUrl != null) {
+                    val bundle = withContext(Dispatchers.IO) { YouTubeHelper.getPlayBundle(url) }
+                    if (bundle.streamUrl != null) {
                         val metaBuilder = MediaMetadata.Builder()
                             .setTitle(title)
                             .setArtist(artist)
@@ -137,18 +141,30 @@ class MainActivity : AppCompatActivity() {
                             metaBuilder.setArtworkUri(Uri.parse(thumb))
                         }
                         val item = MediaItem.Builder()
-                            .setUri(streamUrl)
+                            .setUri(bundle.streamUrl)
                             .setMediaMetadata(metaBuilder.build())
                             .build()
                         controller?.setMediaItem(item)
                         controller?.prepare()
                         controller?.play()
-                        evalJs("onNativeStreamReady(${JSONObject.quote(artist)})")
+
+                        val relArr = JSONArray()
+                        if (buildRadio) {
+                            for (s in bundle.relatedSongs) {
+                                val obj = JSONObject()
+                                obj.put("url", s.url)
+                                obj.put("title", s.title)
+                                obj.put("artist", s.artist)
+                                obj.put("img", s.thumb)
+                                relArr.put(obj)
+                            }
+                        }
+                        evalJs("onNativeStreamReady(${JSONObject.quote(artist)}, $buildRadio,$relArr)")
                     } else {
-                        evalJs("onNativeStreamError('Stream unavailable')")
+                        evalJs("onNativeStreamError('Audio stream not found')")
                     }
                 } catch (e: Exception) {
-                    evalJs("onNativeStreamError(${JSONObject.quote(e.message ?: "Error")})")
+                    evalJs("onNativeStreamError(${JSONObject.quote(e.message ?: "Playback error")})")
                 }
             }
         }

@@ -9,6 +9,7 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -89,7 +90,7 @@ object YouTubeHelper {
         extractor.fetchPage()
         val list = mutableListOf<SongItem>()
         for (item in extractor.initialPage.items) {
-            if (item is StreamInfoItem) {
+            if (item is StreamInfoItem && item.duration > 30) {
                 val thumbUrl = item.thumbnails.lastOrNull()?.url ?: ""
                 list.add(
                     SongItem(
@@ -104,12 +105,39 @@ object YouTubeHelper {
         return list
     }
 
-    fun getAudioStreamUrl(videoUrl: String): String? {
+    data class PlayBundle(
+        val streamUrl: String?,
+        val relatedSongs: List<SongItem>
+    )
+
+    fun getPlayBundle(videoUrl: String): PlayBundle {
         init()
         val yt = ServiceList.YouTube
-        val streamExtractor = yt.getStreamExtractor(videoUrl)
-        streamExtractor.fetchPage()
-        val audioStreams = streamExtractor.audioStreams
-        return audioStreams.maxByOrNull { it.averageBitrate }?.content
+        val info = StreamInfo.getInfo(yt, videoUrl)
+
+        // Prefer m4a/mp4 audio first for maximum Android ExoPlayer compatibility, then webm/opus
+        val audioStreams = info.audioStreams
+        val m4aStream = audioStreams
+            .filter { it.format?.suffix?.equals("m4a", ignoreCase = true) == true }
+            .maxByOrNull { it.averageBitrate }
+        val bestStream = m4aStream ?: audioStreams.maxByOrNull { it.averageBitrate }
+
+        // Extract YT Music style Up Next / Related Radio Recommendations
+        val related = mutableListOf<SongItem>()
+        for (item in info.relatedItems) {
+            if (item is StreamInfoItem && item.duration in 45..900) {
+                val thumbUrl = item.thumbnails.lastOrNull()?.url ?: ""
+                related.add(
+                    SongItem(
+                        title = item.name ?: "Unknown",
+                        artist = item.uploaderName ?: "YouTube Music",
+                        url = item.url,
+                        thumb = thumbUrl
+                    )
+                )
+            }
+        }
+
+        return PlayBundle(bestStream?.content, related.take(20))
     }
 }

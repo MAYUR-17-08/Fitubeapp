@@ -173,12 +173,12 @@
         <div class="section-subtitle">START RADIO FROM A SONG</div>
         <div class="section-title">Quick picks</div>
       </div>
-      <div class="quick-picks-grid" id="quickPicksList"><div class="loader">Loading tracks...</div></div>
+      <div class="quick-picks-grid" id="quickPicksList"><div class="loader">Loading YT Music picks...</div></div>
     </div>
 
     <div class="section">
       <div class="section-header">
-        <div class="section-subtitle">TRENDING ON FITUBE</div>
+        <div class="section-subtitle">TRENDING CHARTS INDIA</div>
         <div class="section-title">Listen again</div>
       </div>
       <div class="cards-scroll" id="listenAgainList"></div>
@@ -280,7 +280,7 @@
       <button class="icon-btn" onclick="closePlayer()">
         <svg width="28" height="28" fill="currentColor" viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"/></svg>
       </button>
-      <span style="font-size:12px; color:#ccc; font-weight:600; letter-spacing:1px;">FITUBE MUSIC</span>
+      <span style="font-size:12px; color:#ccc; font-weight:600; letter-spacing:1px;">FITUBE RADIO</span>
       <button class="icon-btn" onclick="openAddToPlaylist(queue[currentIndex])">
         <svg width="24" height="24" fill="currentColor" viewBox="0 0 24 24"><path d="M14 10H2v2h12v-2zm0-4H2v2h12V6zm4 8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM2 16h8v-2H2v2z"/></svg>
       </button>
@@ -319,7 +319,7 @@
 
     <div class="fp-tabs">
       <span class="active" id="tabArt" onclick="switchPlayerTab('art')">PLAYER</span>
-      <span id="tabQueue" onclick="switchPlayerTab('queue')">UP NEXT</span>
+      <span id="tabQueue" onclick="switchPlayerTab('queue')">UP NEXT (RADIO)</span>
     </div>
   </div>
 
@@ -357,8 +357,14 @@
     document.getElementById('fpPlayIcon').innerHTML = playing ? pauseSvg : playSvg;
   }
 
-  function onNativeStreamReady(artist) {
+  function onNativeStreamReady(artist, wasRadioBuilt, relatedList) {
     document.getElementById('miniArtist').innerText = artist;
+    if (wasRadioBuilt && Array.isArray(relatedList) && relatedList.length > 0 && currentIndex >= 0) {
+      const currentSong = queue[currentIndex];
+      queue = [currentSong, ...relatedList.filter(r => r.url !== currentSong.url)];
+      currentIndex = 0;
+      renderQueuePanel();
+    }
   }
 
   function onNativeStreamError(msg) {
@@ -376,11 +382,12 @@
   }
 
   function onNativeTrackEnded() {
-    if (isRepeat && currentIndex >= 0) playTrack(queue[currentIndex]);
+    if (isRepeat && currentIndex >= 0) playTrack(queue[currentIndex], false);
     else playNext();
   }
 
   let homeTracks = [];
+  let trendingTracks = [];
   let queue = [];
   let lastSearchResults = [];
   let currentIndex = -1;
@@ -401,44 +408,53 @@
   function savePlaylists() { localStorage.setItem('fitube_playlists', JSON.stringify(playlists)); }
 
   async function loadHome(mood = 'All') {
-    const queryMap = {
-      'All': 'Top Bollywood Hits Songs',
-      'Romance': 'Best Bollywood Romantic Songs',
-      'Party': 'Bollywood Dance Party Hits',
-      'Workout': 'Hindi Workout Motivation Songs',
-      'Chill': 'Bollywood Lo-Fi Chill Hits',
-      'Sufi & Soul': 'Best Bollywood Sufi Songs'
+    const quickMap = {
+      'All': 'Arijit Singh Pritam Bollywood Superhits Audio',
+      'Romance': 'Best Bollywood Love Romantic Songs Official Audio',
+      'Party': 'Bollywood Punjabi Dance Party Hits Audio',
+      'Workout': 'Hindi Punjabi Gym Workout Motivation Songs',
+      'Chill': 'Bollywood Indie Lo-Fi Chill Songs',
+      'Sufi & Soul': 'Best Bollywood Sufi Qawwali Soulful Songs'
     };
-    document.getElementById('quickPicksList').innerHTML = '<div class="loader">Loading tracks...</div>';
-    const tracks = await callBridgeSearch(queryMap[mood] || mood);
-    if (!Array.isArray(tracks)) {
-      document.getElementById('quickPicksList').innerHTML = `<div class="loader">${esc(tracks.error || 'Failed to load')}</div>`;
-      return;
-    }
-    homeTracks = tracks;
-    if (!queue.length) queue = [...homeTracks];
+    document.getElementById('quickPicksList').innerHTML = '<div class="loader">Loading YT Music picks...</div>';
+    const [picks, trending] = await Promise.all([
+      callBridgeSearch(quickMap[mood] || mood),
+      trendingTracks.length ? Promise.resolve(trendingTracks) : callBridgeSearch('Top 50 India Bollywood Trending Songs Official')
+    ]);
 
-    document.getElementById('quickPicksList').innerHTML = homeTracks.slice(0, 8).map((t, i) => `
-      <div class="track-row" onclick="playHomeIdx(${i})">
-        <img src="${esc(t.img)}" class="track-thumb">
-        <div class="track-info">
-          <div class="track-title">${esc(t.title)}</div>
-          <div class="track-artist">${esc(t.artist)}</div>
+    if (Array.isArray(picks)) {
+      homeTracks = picks;
+      document.getElementById('quickPicksList').innerHTML = homeTracks.slice(0, 12).map((t, i) => `
+        <div class="track-row" onclick="playHomeRadio(${i}, false)">
+          <img src="${esc(t.img)}" class="track-thumb">
+          <div class="track-info">
+            <div class="track-title">${esc(t.title)}</div>
+            <div class="track-artist">${esc(t.artist)}</div>
+          </div>
+          <button class="icon-btn" onclick="event.stopPropagation(); openAddToPlaylist(homeTracks[${i}])">⋮</button>
         </div>
-        <button class="icon-btn" onclick="event.stopPropagation(); openAddToPlaylist(homeTracks[${i}])">⋮</button>
-      </div>
-    `).join('');
+      `).join('');
+    }
 
-    document.getElementById('listenAgainList').innerHTML = homeTracks.slice(8).map((t, i) => `
-      <div class="music-card" onclick="playHomeIdx(${i + 8})">
-        <img src="${esc(t.img)}" class="card-art">
-        <div class="card-title">${esc(t.title)}</div>
-        <div class="card-sub">${esc(t.artist)}</div>
-      </div>
-    `).join('');
+    if (Array.isArray(trending)) {
+      trendingTracks = trending;
+      document.getElementById('listenAgainList').innerHTML = trendingTracks.slice(0, 12).map((t, i) => `
+        <div class="music-card" onclick="playHomeRadio(${i}, true)">
+          <img src="${esc(t.img)}" class="card-art">
+          <div class="card-title">${esc(t.title)}</div>
+          <div class="card-sub">${esc(t.artist)}</div>
+        </div>
+      `).join('');
+    }
   }
 
-  function playHomeIdx(idx) { queue = [...homeTracks]; currentIndex = idx; playTrack(queue[currentIndex]); }
+  function playHomeRadio(idx, isTrending) {
+    const song = isTrending ? trendingTracks[idx] : homeTracks[idx];
+    if (!song) return;
+    queue = [song];
+    currentIndex = 0;
+    playTrack(song, true);
+  }
 
   function selectMood(el, mood) {
     document.querySelectorAll('#moodChips .chip').forEach(c => c.classList.remove('active'));
@@ -446,12 +462,12 @@
     loadHome(mood);
   }
 
-  function playTrack(track) {
+  function playTrack(track, buildRadio = false) {
     if (!track) return;
     document.getElementById('miniPlayer').classList.add('visible');
     document.getElementById('miniThumb').src = track.img;
     document.getElementById('miniTitle').innerText = track.title;
-    document.getElementById('miniArtist').innerText = "Connecting audio...";
+    document.getElementById('miniArtist').innerText = buildRadio ? "Starting Radio..." : "Connecting audio...";
 
     document.getElementById('fpArt').src = track.img;
     document.getElementById('fpTitle').innerText = track.title;
@@ -459,22 +475,28 @@
 
     updateLikeIcon(track.url);
     renderQueuePanel();
-    AndroidBridge.playSong(track.url, track.title, track.artist, track.img);
+    AndroidBridge.playSong(track.url, track.title, track.artist, track.img, buildRadio);
   }
 
-  function playFromList(index) { currentIndex = index; playTrack(queue[currentIndex]); }
+  function playFromList(index) {
+    currentIndex = index;
+    // If user reaches end of radio queue, fetch fresh recommendations from this track
+    const shouldRefreshRadio = (index >= queue.length - 1);
+    playTrack(queue[currentIndex], shouldRefreshRadio);
+  }
+
   function togglePlay() { AndroidBridge.togglePlay(); }
 
   function playNext() {
     if (!queue.length) return;
-    currentIndex = isShuffle ? Math.floor(Math.random() * queue.length) : (currentIndex + 1) % queue.length;
-    playTrack(queue[currentIndex]);
+    const nextIdx = isShuffle ? Math.floor(Math.random() * queue.length) : (currentIndex + 1) % queue.length;
+    playFromList(nextIdx);
   }
 
   function playPrev() {
     if (!queue.length) return;
     currentIndex = (currentIndex - 1 + queue.length) % queue.length;
-    playTrack(queue[currentIndex]);
+    playTrack(queue[currentIndex], false);
   }
 
   document.getElementById('seekBar').addEventListener('input', (e) => {
@@ -614,7 +636,7 @@
     if (!list.length) return;
     queue = [...list];
     currentIndex = idx;
-    playTrack(queue[currentIndex]);
+    playTrack(queue[currentIndex], false);
   }
 
   function removeTrackFromPlaylist(idx) {
@@ -692,7 +714,15 @@
     `).join('');
   }
 
-  function playSearchIdx(index) { queue = [...lastSearchResults]; currentIndex = index; playTrack(queue[currentIndex]); }
+  // YT Music behavior: tapping a searched song starts a Radio queue of recommended related tracks!
+  function playSearchIdx(index) {
+    const selectedSong = lastSearchResults[index];
+    if (!selectedSong) return;
+    queue = [selectedSong];
+    currentIndex = 0;
+    closeSearch();
+    playTrack(selectedSong, true);
+  }
 
   function toggleLikeCurrent() {
     if (currentIndex < 0 || !queue[currentIndex]) return;
