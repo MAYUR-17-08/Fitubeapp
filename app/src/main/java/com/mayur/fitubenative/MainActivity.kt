@@ -150,12 +150,21 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getRadioTracks(title: String, artist: String, callbackId: String) {
             scope.launch {
-                val query = if (artist.isNotEmpty() && artist != "YouTube Music") {
-                    "$artist best songs audio"
-                } else {
-                    "$title similar songs audio"
-                }
-                val songs = withContext(Dispatchers.IO) { YouTubeHelper.searchSongs(query, true) }
+                val cleanTitle = title.replace(Regex("\\(.*?\\)|\\[.*?\\]|8k|4k|official|lyrical|full video|video song|audio", RegexOption.IGNORE_CASE), "").trim()
+            val query = if (cleanTitle.isNotEmpty()) "$cleanTitle similar bollywood songs" else "bollywood hit single songs"
+            val rawSongs = withContext(Dispatchers.IO) { YouTubeHelper.searchSongs(query, true) }
+            val banned = listOf("jukebox", "nonstop", "non-stop", "mashup", "full album", "all songs", "compilation", "1 hour", "best of", "top 10", "top 20")
+            val artistKey = artist.lowercase().trim()
+            var sameArtistCount = 0
+            val songs = rawSongs.filter { item ->
+                val tLow = item.title.lowercase()
+                val aLow = item.artist.lowercase()
+                if (banned.any { tLow.contains(it) }) return@filter false
+                if (artistKey.isNotEmpty() && (aLow.contains(artistKey) || tLow.contains(artistKey))) {
+                    sameArtistCount++
+                    sameArtistCount <= 1
+                } else true
+            }.take(6)
                 val arr = JSONArray()
                 for (s in songs) {
                     val obj = JSONObject()
