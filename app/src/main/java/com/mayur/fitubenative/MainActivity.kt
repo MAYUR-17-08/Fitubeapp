@@ -1,7 +1,10 @@
 package com.mayur.fitubenative
 
+import android.Manifest
 import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -9,6 +12,8 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -37,7 +42,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Catch any unexpected crash and show message instead of closing silently
+        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
+            runOnUiThread {
+                Toast.makeText(this, "Crash: ${throwable.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+
         setContentView(R.layout.activity_main)
+
+        // Request Notification permission on Android 13+ for background media controls
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
 
         rvSongs = findViewById(R.id.rvSongs)
         progressBar = findViewById(R.id.progressBar)
@@ -53,20 +73,27 @@ class MainActivity : AppCompatActivity() {
 
         rvSongs.layoutManager = LinearLayoutManager(this)
 
-        // Connect to Native Background MediaSessionService
-        val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        val controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
-        controllerFuture.addListener({
-            controller = controllerFuture.get()
-            controller?.addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    btnPlayPause.text = if (isPlaying) "Pause" else "Play"
+        try {
+            val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+            val controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
+            controllerFuture.addListener({
+                try {
+                    controller = controllerFuture.get()
+                    controller?.addListener(object : Player.Listener {
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            btnPlayPause.text = if (isPlaying) "Pause" else "Play"
+                        }
+                        override fun onPlaybackStateChanged(state: Int) {
+                            if (state == Player.STATE_ENDED) playNext()
+                        }
+                    })
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Player init error: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_ENDED) playNext()
-                }
-            })
-        }, MoreExecutors.directExecutor())
+            }, MoreExecutors.directExecutor())
+        } catch (e: Exception) {
+            Toast.makeText(this, "Service error: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
 
         btnSearch.setOnClickListener {
             val q = etSearch.text.toString().trim()
@@ -89,7 +116,6 @@ class MainActivity : AppCompatActivity() {
 
         btnNext.setOnClickListener { playNext() }
 
-        // Default Trending Songs Load
         performSearch("Top Bollywood Songs")
     }
 
@@ -101,7 +127,7 @@ class MainActivity : AppCompatActivity() {
                 currentQueue = results
                 rvSongs.adapter = SongAdapter(results) { index -> playSongAt(index) }
             } catch (e: Exception) {
-                Toast.makeText(this@MainActivity, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Search error: ${e.message}", Toast.LENGTH_LONG).show()
             } finally {
                 progressBar.visibility = View.GONE
             }
@@ -116,21 +142,24 @@ class MainActivity : AppCompatActivity() {
         miniPlayer.visibility = View.VISIBLE
         miniTitle.text = song.title
         miniArtist.text = "Loading audio..."
-        Glide.with(this).load(song.thumb).into(miniThumb)
+        if (song.thumb.isNotEmpty()) {
+            Glide.with(this).load(song.thumb).into(miniThumb)
+        }
 
         scope.launch {
             try {
                 val streamUrl = withContext(Dispatchers.IO) { YouTubeHelper.getAudioStreamUrl(song.url) }
                 if (streamUrl != null) {
                     miniArtist.text = song.artist
-                    val metadata = MediaMetadata.Builder()
+                    val metadataBuilder = MediaMetadata.Builder()
                         .setTitle(song.title)
                         .setArtist(song.artist)
-                        .setArtworkUri(Uri.parse(song.thumb))
-                        .build()
+                    if (song.thumb.isNotEmpty()) {
+                        metadataBuilder.setArtworkUri(Uri.parse(song.thumb))
+                    }
                     val mediaItem = MediaItem.Builder()
                         .setUri(streamUrl)
-                        .setMediaMetadata(metadata)
+                        .setMediaMetadata(metadataBuilder.build())
                         .build()
                     controller?.setMediaItem(mediaItem)
                     controller?.prepare()
@@ -139,7 +168,7 @@ class MainActivity : AppCompatActivity() {
                     miniArtist.text = "Stream unavailable"
                 }
             } catch (e: Exception) {
-                miniArtist.text = "Playback error"
+                miniArtist.text = "Error: ${e.message}"
             }
         }
     }
@@ -176,7 +205,9 @@ class SongAdapter(
         val item = items[position]
         holder.title.text = item.title
         holder.artist.text = item.artist
-        Glide.with(holder.itemView.context).load(item.thumb).into(holder.img)
+        if (item.thumb.isNotEmpty()) {
+            Glide.with(holder.itemView.context).load(item.thumb).into(holder.img)
+        }
         holder.itemView.setOnClickListener { onClick(position) }
     }
 
