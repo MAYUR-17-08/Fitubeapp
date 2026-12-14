@@ -320,7 +320,7 @@ object YouTubeHelper {
 
         try {
             if (videoUrl.isNotEmpty()) {
-                val info = StreamInfo.getInfo(ServiceList.Youtube, videoUrl)
+                val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
                 for (item in info.relatedItems) {
                     if (item is StreamInfoItem && item.duration in 90..420) {
                         val name = item.name ?: continue
