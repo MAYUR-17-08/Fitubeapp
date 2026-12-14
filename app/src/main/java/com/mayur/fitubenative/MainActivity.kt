@@ -44,24 +44,7 @@ class MainActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             userAgentString = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
         }
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                val url = request?.url?.toString() ?: return null
-                if (url.contains("youtube.com/embed") || url.contains("youtube.com/iframe_api")) {
-                    try {
-                        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                        request.requestHeaders?.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-                        conn.setRequestProperty("Referer", "https://www.youtube.com/")
-                        conn.setRequestProperty("Origin", "https://www.youtube.com")
-                        val ct = conn.contentType ?: "text/html"
-                        val mime = ct.substringBefore(";").trim()
-                        val enc = if (ct.contains("charset=")) ct.substringAfter("charset=").trim() else "UTF-8"
-                        return WebResourceResponse(mime, enc, conn.inputStream)
-                    } catch (_: Exception) {}
-                }
-                return super.shouldInterceptRequest(view, request)
-            }
-        }
+        webView.webViewClient = WebViewClient()
         webView.webChromeClient = WebChromeClient()
         webView.addJavascriptInterface(NativeYouTubeBridge(), "AndroidBridge")
 
@@ -74,9 +57,48 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Load via https://www.youtube.com baseUrl so YouTube IFrame Embed never throws Error 150/153
-        val html = assets.open("index.html").bufferedReader().use { it.readText() }
-        webView.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", null)
+        startLocalServerAndLoad()
+    }
+
+    private var localServer: java.net.ServerSocket? = null
+
+    private fun startLocalServerAndLoad() {
+        val htmlBytes = assets.open("index.html").use { it.readBytes() }
+        Thread {
+            try {
+                val server = java.net.ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))
+                localServer = server
+                val port = server.localPort
+                runOnUiThread {
+                    webView.loadUrl("http://localhost:$port/")
+                }
+                while (!server.isClosed) {
+                    val sock = server.accept()
+                    Thread {
+                        try {
+                            val reader = java.io.BufferedReader(java.io.InputStreamReader(sock.getInputStream()))
+                            while (true) {
+                                val line = reader.readLine()
+                                if (line.isNullOrEmpty()) break
+                            }
+                            val out = sock.getOutputStream()
+                            val header = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Length: ${htmlBytes.size}\r\nConnection: close\r\n\r\n"
+                            out.write(header.toByteArray(Charsets.UTF_8))
+                            out.write(htmlBytes)
+                            out.flush()
+                        } catch (_: Exception) {
+                        } finally {
+                            try { sock.close() } catch (_: Exception) {}
+                        }
+                    }.start()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    val html = String(htmlBytes, Charsets.UTF_8)
+                    webView.loadDataWithBaseURL("http://localhost/", html, "text/html", "UTF-8", null)
+                }
+            }
+        }.start()
     }
 
     override fun onPause() {
