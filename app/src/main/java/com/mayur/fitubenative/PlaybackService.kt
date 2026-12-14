@@ -68,7 +68,7 @@ class PlaybackService : Service() {
     private fun updateSessionAndNotification() {
         val state = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
         mediaSession.setPlaybackState(
-            PlaybackStateCompat.PlaybackStateBuilder()
+            PlaybackStateCompat.Builder()
                 .setActions(
                     PlaybackStateCompat.ACTION_PLAY or
                     PlaybackStateCompat.ACTION_PAUSE or
