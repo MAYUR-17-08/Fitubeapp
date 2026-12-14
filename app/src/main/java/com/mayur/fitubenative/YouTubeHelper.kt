@@ -69,7 +69,7 @@ object YouTubeHelper {
     private val nonMusicKeywords = listOf(
         "trailer", "teaser", "reaction", "full movie", "episode",
         "gameplay", "review", "vlog", "podcast", "unboxing",
-        "tutorial", "interview", "jukebox", "nonstop"
+        "tutorial", "interview", "jukebox", "nonstop", "mashup"
     )
 
     fun init() {
@@ -188,75 +188,120 @@ object YouTubeHelper {
         val userAgent: String
     )
 
+    // Extracts unencrypted direct audio URLs using ANDROID_VR & TVHTML5_EMBED InnerTube clients
     private fun fetchInnerTubeAudio(videoId: String): Pair<String, String>? {
+        data class ClientSpec(
+            val name: String,
+            val version: String,
+            val ua: String,
+            val extraClientFields: Map<String, Any>,
+            val isEmbed: Boolean = false
+        )
+
         val clients = listOf(
-            Triple(
-                "ANDROID",
-                "19.29.37",
-                "com.google.android.youtube/19.29.37 (Linux; U; Android 14; en_US) gzip"
+            ClientSpec(
+                name = "ANDROID_VR",
+                version = "1.60.19",
+                ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                extraClientFields = mapOf(
+                    "deviceMake" to "Oculus",
+                    "deviceModel" to "Quest 3",
+                    "androidSdkVersion" to 32,
+                    "osName" to "Android",
+                    "osVersion" to "12L"
+                )
             ),
-            Triple(
-                "IOS",
-                "19.29.1",
-                "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+            ClientSpec(
+                name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                version = "2.0",
+                ua = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                extraClientFields = emptyMap(),
+                isEmbed = true
+            ),
+            ClientSpec(
+                name = "IOS",
+                version = "20.10.4",
+                ua = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                extraClientFields = mapOf(
+                    "deviceMake" to "Apple",
+                    "deviceModel" to "iPhone16,2"
+                )
             )
         )
 
-        for ((clientName, clientVersion, ua) in clients) {
+        for (spec in clients) {
             try {
+                val clientObj = JSONObject().apply {
+                    put("clientName", spec.name)
+                    put("clientVersion", spec.version)
+                    put("hl", "en")
+                    put("gl", "IN")
+                    spec.extraClientFields.forEach { (k, v) -> put(k, v) }
+                }
+
+                val contextObj = JSONObject().apply {
+                    put("client", clientObj)
+                    if (spec.isEmbed) {
+                        put("thirdParty", JSONObject().apply {
+                            put("embedUrl", "https://www.youtube.com/")
+                        })
+                    }
+                }
+
                 val payload = JSONObject().apply {
                     put("videoId", videoId)
-                    put("context", JSONObject().apply {
-                        put("client", JSONObject().apply {
-                            put("clientName", clientName)
-                            put("clientVersion", clientVersion)
-                            put("hl", "en")
-                            put("gl", "IN")
-                        })
-                    })
-                    put("playbackContext", JSONObject().apply {
-                        put("contentPlaybackContext", JSONObject().apply {
-                            put("html5Preference", "HTML5_PREF_WANTS")
-                        })
-                    })
+                    put("context", contextObj)
+                    put("contentCheckOk", true)
+                    put("racyCheckOk", true)
                 }
 
                 val req = Request.Builder()
                     .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
                     .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .header("User-Agent", ua)
+                    .header("User-Agent", spec.ua)
                     .header("Content-Type", "application/json")
                     .build()
 
                 val respBody = httpClient.newCall(req).execute().body?.string() ?: continue
                 val json = JSONObject(respBody)
                 val streamingData = json.optJSONObject("streamingData") ?: continue
-                val adaptive = streamingData.optJSONArray("adaptiveFormats") ?: continue
 
                 var bestM4aUrl: String? = null
                 var bestM4aBitrate = -1
                 var fallbackAudioUrl: String? = null
                 var fallbackBitrate = -1
 
-                for (i in 0 until adaptive.length()) {
-                    val fmt = adaptive.getJSONObject(i)
-                    val mime = fmt.optString("mimeType", "")
-                    val directUrl = fmt.optString("url", "")
-                    if (mime.startsWith("audio/") && directUrl.isNotEmpty()) {
-                        val bitrate = fmt.optInt("bitrate", 0)
-                        if (mime.contains("mp4") && bitrate > bestM4aBitrate) {
-                            bestM4aBitrate = bitrate
-                            bestM4aUrl = directUrl
-                        }
-                        if (bitrate > fallbackBitrate) {
-                            fallbackBitrate = bitrate
-                            fallbackAudioUrl = directUrl
+                val adaptive = streamingData.optJSONArray("adaptiveFormats")
+                if (adaptive != null) {
+                    for (i in 0 until adaptive.length()) {
+                        val fmt = adaptive.getJSONObject(i)
+                        val mime = fmt.optString("mimeType", "")
+                        val directUrl = fmt.optString("url", "")
+                        if (mime.startsWith("audio/") && directUrl.isNotEmpty()) {
+                            val bitrate = fmt.optInt("bitrate", 0)
+                            if (mime.contains("mp4") && bitrate > bestM4aBitrate) {
+                                bestM4aBitrate = bitrate
+                                bestM4aUrl = directUrl
+                            }
+                            if (bitrate > fallbackBitrate) {
+                                fallbackBitrate = bitrate
+                                fallbackAudioUrl = directUrl
+                            }
                         }
                     }
                 }
 
+                // Also check combined formats if adaptive audio had no direct url
+                if (bestM4aUrl == null && fallbackAudioUrl == null) {
+                    val formats = streamingData.optJSONArray("formats")
+                    if (formats != null && formats.length() > 0) {
+                        val directUrl = formats.getJSONObject(0).optString("url", "")
+                        if (directUrl.isNotEmpty()) fallbackAudioUrl = directUrl
+                    }
+                }
+
                 val chosen = bestM4aUrl ?: fallbackAudioUrl
-                if (chosen != null) return Pair(chosen, ua)
+                if (chosen != null) return Pair(chosen, spec.ua)
             } catch (_: Exception) {}
         }
         return null
@@ -266,7 +311,7 @@ object YouTubeHelper {
         init()
         val videoId = extractVideoId(videoUrl)
         var streamUrl: String? = null
-        var streamUa = "com.google.android.youtube/19.29.37 (Linux; U; Android 14; en_US) gzip"
+        var streamUa = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
         val related = mutableListOf<SongItem>()
         var songArtist = ""
 
