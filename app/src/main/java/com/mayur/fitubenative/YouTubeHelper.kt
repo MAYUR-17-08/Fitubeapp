@@ -307,6 +307,63 @@ object YouTubeHelper {
         return null
     }
 
+    fun getRelatedSongs(videoUrl: String, title: String, artist: String): List<SongItem> {
+        init()
+        val results = mutableListOf<SongItem>()
+        val seenKeys = mutableSetOf<String>()
+        val banned = listOf("jukebox", "nonstop", "non-stop", "mashup", "full album", "all songs", "compilation", "1 hour", "best of", "top 10", "top 20", "slowed", "reverb", "status", "ringtone", "cover", "karaoke", "instrumental")
+        fun normKey(t: String): String = t.lowercase().replace(Regex("\\(.*?\\)|\\[.*?\\]|8k|4k|hd|official|lyrical|full video|video song|audio|song", RegexOption.IGNORE_CASE), "").replace(Regex("[^a-z0-9]"), "").take(18)
+        val baseKey = normKey(title)
+        if (baseKey.isNotEmpty()) seenKeys.add(baseKey)
+        val artistKey = artist.lowercase().trim()
+        var sameArtist = 0
+
+        try {
+            if (videoUrl.isNotEmpty()) {
+                val info = StreamInfo.getInfo(ServiceList.Youtube, videoUrl)
+                for (item in info.relatedItems) {
+                    if (item is StreamInfoItem && item.duration in 90..420) {
+                        val name = item.name ?: continue
+                        val tLow = name.lowercase()
+                        if (!isMusicTrack(name) || banned.any { tLow.contains(it) }) continue
+                        val k = normKey(name)
+                        if (k.isEmpty() || seenKeys.contains(k)) continue
+                        val up = item.uploaderName ?: "YouTube Music"
+                        val aLow = up.lowercase()
+                        if (artistKey.isNotEmpty() && (aLow.contains(artistKey) || tLow.contains(artistKey))) {
+                            if (sameArtist >= 1) continue
+                            sameArtist++
+                        }
+                        seenKeys.add(k)
+                        val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
+                        results.add(SongItem(item.url, name, up, thumb))
+                        if (results.size >= 6) break
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        if (results.size < 4) {
+            val cleanTitle = title.replace(Regex("\\(.*?\\)|\\[.*?\\]|8k|4k|official|lyrical|full video|video song|audio", RegexOption.IGNORE_CASE), "").trim()
+            val fallbackQ = if (cleanTitle.isNotEmpty()) "$cleanTitle bollywood hit songs" else "bollywood romantic hit songs"
+            for (s in searchSongs(fallbackQ, true)) {
+                val tLow = s.title.lowercase()
+                if (banned.any { tLow.contains(it) }) continue
+                val k = normKey(s.title)
+                if (k.isEmpty() || seenKeys.contains(k)) continue
+                val aLow = s.artist.lowercase()
+                if (artistKey.isNotEmpty() && (aLow.contains(artistKey) || tLow.contains(artistKey))) {
+                    if (sameArtist >= 1) continue
+                    sameArtist++
+                }
+                seenKeys.add(k)
+                results.add(s)
+                if (results.size >= 6) break
+            }
+        }
+        return results.take(6)
+    }
+
     fun getPlayBundle(videoUrl: String): PlayBundle {
         init()
         val videoId = extractVideoId(videoUrl)

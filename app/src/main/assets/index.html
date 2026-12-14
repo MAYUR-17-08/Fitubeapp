@@ -239,9 +239,14 @@
   <div class="modal-backdrop" id="playlistModal" onclick="closePlaylistModal()">
     <div class="bottom-sheet" onclick="event.stopPropagation()">
       <div class="sheet-header">
-        <strong style="font-size:17px;">Save to playlist</strong>
+        <strong style="font-size:17px;">Track Options</strong>
         <button class="icon-btn" onclick="closePlaylistModal()">✕</button>
       </div>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+            <button class="new-pl-btn" style="flex:1; background:#272727; color:#fff;" onclick="queueTrackNext()">Play Next</button>
+            <button class="new-pl-btn" style="flex:1; background:#272727; color:#fff;" onclick="queueTrackEnd()">Add to Queue</button>
+        </div>
+        <div style="font-size:13px; color:#aaa; margin-bottom:8px;">Save to playlist</div>
       <div class="sheet-input-row">
         <input type="text" class="sheet-input" id="quickPlName" placeholder="Create new playlist name...">
         <button class="new-pl-btn" onclick="createAndAddTrack()">Create & Add</button>
@@ -656,7 +661,31 @@
     if (document.getElementById('libraryView').style.display !== 'none') renderLibrary();
   }
 
-  function toggleTrackInPlaylist(plIdx) {
+  function queueTrackNext() {
+    if (!trackToAdd) return;
+    if (queue.length === 0 || currentIndex < 0) {
+        queue = [trackToAdd];
+        currentIndex = 0;
+        playTrack(trackToAdd, true);
+    } else {
+        queue.splice(currentIndex + 1, 0, trackToAdd);
+        renderQueuePanel();
+    }
+    closePlaylistModal();
+}
+function queueTrackEnd() {
+    if (!trackToAdd) return;
+    if (queue.length === 0 || currentIndex < 0) {
+        queue = [trackToAdd];
+        currentIndex = 0;
+        playTrack(trackToAdd, true);
+    } else {
+        queue.push(trackToAdd);
+        renderQueuePanel();
+    }
+    closePlaylistModal();
+}
+function toggleTrackInPlaylist(plIdx) {
     if (!trackToAdd) return;
     const pl = playlists[plIdx];
     const exists = pl.tracks.some(t => t.url === trackToAdd.url);
