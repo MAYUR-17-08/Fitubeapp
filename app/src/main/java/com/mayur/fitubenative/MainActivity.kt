@@ -11,6 +11,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -18,6 +19,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
@@ -64,7 +66,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 override fun onPlayerError(error: PlaybackException) {
-                    evalJs("onNativeStreamError(${JSONObject.quote("Stream error: " + (error.message ?: "Retry"))})")
+                    evalJs("onNativeStreamError(${JSONObject.quote("Playback error: " + (error.errorCodeName))})")
                 }
             })
             startProgressSync()
@@ -82,7 +84,7 @@ class MainActivity : AppCompatActivity() {
                     if (c.isPlaying && c.duration > 0) {
                         val curSec = c.currentPosition / 1000.0
                         val durSec = c.duration / 1000.0
-                        evalJs("onNativeProgress($curSec,$durSec)")
+                        evalJs("onNativeProgress($curSec, $durSec)")
                     }
                 }
             }
@@ -102,7 +104,7 @@ class MainActivity : AppCompatActivity() {
             scope.launch {
                 val list = withContext(Dispatchers.IO) { YouTubeHelper.getSuggestions(query) }
                 val json = JSONArray(list).toString()
-                evalJs("resolveBridge('$callbackId',$json)")
+                evalJs("resolveBridge('$callbackId', $json)")
             }
         }
 
@@ -120,20 +122,23 @@ class MainActivity : AppCompatActivity() {
                         obj.put("img", s.thumb)
                         arr.put(obj)
                     }
-                    evalJs("resolveBridge('$callbackId',$arr)")
+                    evalJs("resolveBridge('$callbackId', $arr)")
                 } catch (e: Exception) {
                     val err = JSONObject().put("error", e.message ?: "Search failed")
-                    evalJs("resolveBridge('$callbackId',$err)")
+                    evalJs("resolveBridge('$callbackId', $err)")
                 }
             }
         }
 
+        @OptIn(UnstableApi::class)
         @JavascriptInterface
         fun playSong(url: String, title: String, artist: String, thumb: String, buildRadio: Boolean) {
             scope.launch {
                 try {
                     val bundle = withContext(Dispatchers.IO) { YouTubeHelper.getPlayBundle(url) }
                     if (bundle.streamUrl != null) {
+                        PlaybackService.httpDataSourceFactory.setUserAgent(bundle.userAgent)
+
                         val metaBuilder = MediaMetadata.Builder()
                             .setTitle(title)
                             .setArtist(artist)
@@ -159,9 +164,9 @@ class MainActivity : AppCompatActivity() {
                                 relArr.put(obj)
                             }
                         }
-                        evalJs("onNativeStreamReady(${JSONObject.quote(artist)}, $buildRadio,$relArr)")
+                        evalJs("onNativeStreamReady(${JSONObject.quote(artist)}, $buildRadio, $relArr)")
                     } else {
-                        evalJs("onNativeStreamError('Audio stream not found')")
+                        evalJs("onNativeStreamError('Audio stream unavailable')")
                     }
                 } catch (e: Exception) {
                     evalJs("onNativeStreamError(${JSONObject.quote(e.message ?: "Playback error")})")
