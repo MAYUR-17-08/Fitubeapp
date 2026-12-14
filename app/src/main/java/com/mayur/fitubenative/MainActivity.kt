@@ -9,6 +9,9 @@ import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -41,7 +44,24 @@ class MainActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             userAgentString = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
         }
-        webView.webViewClient = WebViewClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val url = request?.url?.toString() ?: return null
+                if (url.contains("youtube.com/embed") || url.contains("youtube.com/iframe_api")) {
+                    try {
+                        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                        request.requestHeaders?.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+                        conn.setRequestProperty("Referer", "https://www.youtube.com/")
+                        conn.setRequestProperty("Origin", "https://www.youtube.com")
+                        val ct = conn.contentType ?: "text/html"
+                        val mime = ct.substringBefore(";").trim()
+                        val enc = if (ct.contains("charset=")) ct.substringAfter("charset=").trim() else "UTF-8"
+                        return WebResourceResponse(mime, enc, conn.inputStream)
+                    } catch (_: Exception) {}
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+        }
         webView.webChromeClient = WebChromeClient()
         webView.addJavascriptInterface(NativeYouTubeBridge(), "AndroidBridge")
 

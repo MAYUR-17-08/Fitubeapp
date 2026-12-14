@@ -376,8 +376,27 @@
             else playNext();
           }
         },
-        onError: () => {
-          document.getElementById('miniArtist').innerText = 'Skipping restricted track...';
+        onError: async (e) => {
+          const cur = (currentIndex >= 0 && queue[currentIndex]) ? queue[currentIndex] : null;
+          if (cur && !cur._altTried) {
+            cur._altTried = true;
+            document.getElementById('miniArtist').innerText = 'Loading playable audio...';
+            try {
+              const clean = cur.title.replace(/\(.*?\)|\[.*?\]|8k|4k|official|music video|full video|video song/gi, '').trim();
+              const res = await callBridgeSearch((clean || cur.title) + ' audio', true);
+              const alt = Array.isArray(res) ? res.find(x => x && x.url && x.url !== cur.url && extractVideoId(x.url)) : null;
+              if (alt) {
+                alt._altTried = true;
+                queue[currentIndex] = alt;
+                const altVid = extractVideoId(alt.url);
+                if (altVid && ytReady && ytPlayer) {
+                  ytPlayer.loadVideoById(altVid);
+                  return;
+                }
+              }
+            } catch (_) {}
+          }
+          document.getElementById('miniArtist').innerText = 'Skipping restricted track (' + (e && e.data ? e.data : 'err') + ')...';
           setTimeout(() => playNext(), 1200);
         }
       }
