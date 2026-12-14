@@ -58,17 +58,38 @@ class OkHttpDownloader : Downloader() {
 }
 
 object YouTubeHelper {
+    private const val YT_API_KEY = "AIzaSyCvDdCqIRVDxoLl93xB14caYMf5EHOLzt0"
+
     private var initialized = false
     private val httpClient = OkHttpClient.Builder()
         .readTimeout(25, TimeUnit.SECONDS)
         .connectTimeout(25, TimeUnit.SECONDS)
         .build()
 
+    private val nonMusicKeywords = listOf(
+        "trailer", "teaser", "reaction", "full movie", "episode",
+        "gameplay", "review", "vlog", "podcast", "unboxing",
+        "tutorial", "interview", "jukebox", "nonstop"
+    )
+
     fun init() {
         if (!initialized) {
             NewPipe.init(OkHttpDownloader(), Localization("en", "IN"))
             initialized = true
         }
+    }
+
+    private fun isMusicTrack(title: String): Boolean {
+        val lower = title.lowercase()
+        return nonMusicKeywords.none { lower.contains(it) }
+    }
+
+    private fun cleanHtml(text: String): String {
+        return text.replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
     }
 
     private fun extractVideoId(url: String): String? {
@@ -90,12 +111,51 @@ object YouTubeHelper {
                 list.add(arr.getString(i))
             }
             list
-        } catch (e: Exception) {
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun searchViaDataApi(query: String, singleTracksOnly: Boolean): List<SongItem> {
+        if (!YT_API_KEY.startsWith("AIza")) return emptyList()
+        return try {
+            val q = URLEncoder.encode(query, "UTF-8")
+            val durationParam = if (singleTracksOnly) "&videoDuration=medium" else ""
+            val apiUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=25&regionCode=IN$durationParam&q=$q&key=$YT_API_KEY"
+            val req = Request.Builder().url(apiUrl).build()
+            val body = httpClient.newCall(req).execute().body?.string() ?: return emptyList()
+            val items = JSONObject(body).optJSONArray("items") ?: return emptyList()
+            val list = mutableListOf<SongItem>()
+            for (i in 0 until items.length()) {
+                val item = items.getJSONObject(i)
+                val vid = item.optJSONObject("id")?.optString("videoId") ?: continue
+                val snippet = item.optJSONObject("snippet") ?: continue
+                val rawTitle = cleanHtml(snippet.optString("title", "Unknown"))
+                if (!isMusicTrack(rawTitle)) continue
+
+                val thumbs = snippet.optJSONObject("thumbnails")
+                val thumbUrl = thumbs?.optJSONObject("high")?.optString("url")
+                    ?: thumbs?.optJSONObject("medium")?.optString("url")
+                    ?: ""
+                list.add(
+                    SongItem(
+                        title = rawTitle,
+                        artist = cleanHtml(snippet.optString("channelTitle", "YouTube Music")),
+                        url = "https://www.youtube.com/watch?v=$vid",
+                        thumb = thumbUrl
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
             emptyList()
         }
     }
 
     fun searchSongs(query: String, singleTracksOnly: Boolean = false): List<SongItem> {
+        val apiResults = searchViaDataApi(query, singleTracksOnly)
+        if (apiResults.isNotEmpty()) return apiResults
+
         init()
         val yt = ServiceList.YouTube
         val extractor = yt.getSearchExtractor(query)
@@ -103,14 +163,15 @@ object YouTubeHelper {
         val list = mutableListOf<SongItem>()
         for (item in extractor.initialPage.items) {
             if (item is StreamInfoItem) {
-                // Filter out long 1-hour jukeboxes on Home feed so only individual songs appear
+                val name = item.name ?: continue
+                if (!isMusicTrack(name)) continue
                 if (singleTracksOnly && (item.duration < 60 || item.duration > 480)) continue
                 if (!singleTracksOnly && item.duration < 30) continue
 
                 val thumbUrl = item.thumbnails.lastOrNull()?.url ?: ""
                 list.add(
                     SongItem(
-                        title = item.name ?: "Unknown",
+                        title = name,
                         artist = item.uploaderName ?: "YouTube Music",
                         url = item.url,
                         thumb = thumbUrl
@@ -127,7 +188,6 @@ object YouTubeHelper {
         val userAgent: String
     )
 
-    // Direct InnerTube Android/iOS Client Extractor (Bypasses "The page needs to be reloaded" poToken error)
     private fun fetchInnerTubeAudio(videoId: String): Pair<String, String>? {
         val clients = listOf(
             Triple(
@@ -196,12 +256,8 @@ object YouTubeHelper {
                 }
 
                 val chosen = bestM4aUrl ?: fallbackAudioUrl
-                if (chosen != null) {
-                    return Pair(chosen, ua)
-                }
-            } catch (_: Exception) {
-                // Try next client
-            }
+                if (chosen != null) return Pair(chosen, ua)
+            } catch (_: Exception) {}
         }
         return null
     }
@@ -212,8 +268,8 @@ object YouTubeHelper {
         var streamUrl: String? = null
         var streamUa = "com.google.android.youtube/19.29.37 (Linux; U; Android 14; en_US) gzip"
         val related = mutableListOf<SongItem>()
+        var songArtist = ""
 
-        // 1. Primary: InnerTube Mobile API (fast & avoids WEB reload error)
         if (videoId != null) {
             val ytAudio = fetchInnerTubeAudio(videoId)
             if (ytAudio != null) {
@@ -222,10 +278,10 @@ object YouTubeHelper {
             }
         }
 
-        // 2. Fetch related radio tracks (and fallback stream if needed) via NewPipe
         try {
             val yt = ServiceList.YouTube
             val info = StreamInfo.getInfo(yt, videoUrl)
+            songArtist = info.uploaderName ?: ""
             if (streamUrl == null) {
                 val audioStreams = info.audioStreams
                 val m4aStream = audioStreams
@@ -236,10 +292,12 @@ object YouTubeHelper {
             }
             for (item in info.relatedItems) {
                 if (item is StreamInfoItem && item.duration in 60..480) {
+                    val name = item.name ?: continue
+                    if (!isMusicTrack(name)) continue
                     val thumbUrl = item.thumbnails.lastOrNull()?.url ?: ""
                     related.add(
                         SongItem(
-                            title = item.name ?: "Unknown",
+                            title = name,
                             artist = item.uploaderName ?: "YouTube Music",
                             url = item.url,
                             thumb = thumbUrl
@@ -247,15 +305,11 @@ object YouTubeHelper {
                     )
                 }
             }
-        } catch (_: Exception) {
-            // Even if NewPipe page throws reload error, InnerTube streamUrl will still play!
-        }
+        } catch (_: Exception) {}
 
-        // If related items came back empty, search artist/title mix so Radio queue always populates
         if (related.isEmpty() && streamUrl != null) {
-            try {
-                related.addAll(searchSongs("Bollywood Trending Hit Songs", singleTracksOnly = true))
-            } catch (_: Exception) {}
+            val radioQuery = if (songArtist.isNotEmpty()) "$songArtist hit songs audio" else "Bollywood Romantic Hit Songs"
+            related.addAll(searchSongs(radioQuery, singleTracksOnly = true))
         }
 
         return PlayBundle(streamUrl, related.take(20), streamUa)
