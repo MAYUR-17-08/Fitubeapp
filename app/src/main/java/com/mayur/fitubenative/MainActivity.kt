@@ -107,10 +107,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun search(query: String, callbackId: String) {
+        fun search(query: String, singleOnly: Boolean, callbackId: String) {
             scope.launch {
                 try {
-                    val songs = withContext(Dispatchers.IO) { YouTubeHelper.searchSongs(query) }
+                    val songs = withContext(Dispatchers.IO) { YouTubeHelper.searchSongs(query, singleOnly) }
                     val arr = JSONArray()
                     for (s in songs) {
                         val obj = JSONObject()

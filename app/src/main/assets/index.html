@@ -327,11 +327,11 @@
   const bridgeCallbacks = {};
   let cbCounter = 0;
 
-  function callBridgeSearch(query) {
+  function callBridgeSearch(query, singleOnly = false) {
     return new Promise((resolve) => {
       const id = 'cb_' + (++cbCounter);
       bridgeCallbacks[id] = resolve;
-      AndroidBridge.search(query, id);
+      AndroidBridge.search(query, singleOnly, id);
     });
   }
 
@@ -418,8 +418,8 @@
     };
     document.getElementById('quickPicksList').innerHTML = '<div class="loader">Loading YT Music picks...</div>';
     const [picks, trending] = await Promise.all([
-      callBridgeSearch(quickMap[mood] || mood),
-      trendingTracks.length ? Promise.resolve(trendingTracks) : callBridgeSearch('Top 50 India Bollywood Trending Songs Official')
+      callBridgeSearch(quickMap[mood] || mood, true),
+      trendingTracks.length ? Promise.resolve(trendingTracks) : callBridgeSearch('Top 50 India Bollywood Trending Songs Official', true)
     ]);
 
     if (Array.isArray(picks)) {
