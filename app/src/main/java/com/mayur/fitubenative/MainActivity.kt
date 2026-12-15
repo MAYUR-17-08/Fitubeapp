@@ -184,6 +184,7 @@ class MainActivity : AppCompatActivity() {
 
     @JavascriptInterface
     fun getRadioTracks(    @JavascriptInterface
+    fun getRadioTracks(    @JavascriptInterface
     fun getRadioTracks(title: String, artist: String, videoUrl: String, callbackId: String) {
         scope.launch {
             val songs = withContext(Dispatchers.IO) { YouTubeHelper.getRelatedSongs(videoUrl, title, artist) }
