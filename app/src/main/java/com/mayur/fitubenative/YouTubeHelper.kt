@@ -387,45 +387,57 @@ object YouTubeHelper {
     fun searchByCategory(query: String, category: String): List> {
         init()
         val out = mutableListOf>()
-        try {
-            when (category) {
-                "Playlists" -> {
-                    val info = SearchInfo.getInfo(ServiceList.YouTube, ServiceList.YouTube.searchQHFactory.fromQuery("$query playlist"))
-                    for (item in info.relatedItems) {
-                        if (item is PlaylistInfoItem) {
-                            val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
-                            out.add(mapOf("type" to "playlist", "url" to item.url, "title" to (item.name ?: "Playlist"), "artist" to (item.uploaderName ?: "YouTube Playlist"), "img" to thumb))
+        val qEsc = query.replace("\", "\\").replace("\"", "\\"")
+        val param = when (category) {
+            "Playlists" -> "EgIQAw%3D%3D"
+            "Albums" -> "EgIQAw%3D%3D"
+            "Artists" -> "EgIQAg%3D%3D"
+            else -> "EgIQAQ%3D%3D"
+        }
+        val searchQ = if (category == "Albums") "$qEsc full album" else qEsc
+        val payload = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20240501.00.00\",\"hl\":\"en\",\"gl\":\"IN\"}},\"query\":\"$searchQ\",\"params\":\"$param\"}"
+        val raw = postInnerTube("search", payload)
+        if (raw.isNotEmpty()) {
+            try {
+                when (category) {
+                    "Playlists", "Albums" -> {
+                        val plRegex = Regex("\"playlistRenderer\":\{\"playlistId\":\"([^\"]+)\",\"title\":\{\"simpleText\":\"([^\"]+)\"")
+                        for (m in plRegex.findAll(raw)) {
+                            val pid = m.groupValues[1]
+                            val pTitle = m.groupValues[2]
+                            val vMatch = Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"").find(raw.substring(m.range.first, minOf(raw.length, m.range.first + 1800)))
+                            val thumb = if (vMatch != null) "https://i.ytimg.com/vi/${vMatch.groupValues[1]}/hqdefault.jpg" else ""
+                            out.add(mapOf(
+                                "type" to (if (category == "Albums") "album" else "playlist"),
+                                "url" to "https://www.youtube.com/playlist?list=$pid",
+                                "title" to pTitle,
+                                "artist" to (if (category == "Albums") "Album" else "Playlist"),
+                                "img" to thumb
+                            ))
                             if (out.size >= 15) break
                         }
                     }
-                }
-                "Albums" -> {
-                    val info = SearchInfo.getInfo(ServiceList.YouTube, ServiceList.YouTube.searchQHFactory.fromQuery("$query full album playlist"))
-                    for (item in info.relatedItems) {
-                        if (item is PlaylistInfoItem) {
-                            val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
-                            out.add(mapOf("type" to "album", "url" to item.url, "title" to (item.name ?: "Album"), "artist" to (item.uploaderName ?: "Album"), "img" to thumb))
+                    "Artists" -> {
+                        val chRegex = Regex("\"channelRenderer\":\{\"channelId\":\"([^\"]+)\",\"title\":\{\"simpleText\":\"([^\"]+)\"")
+                        for (m in chRegex.findAll(raw)) {
+                            val cid = m.groupValues[1]
+                            val cTitle = m.groupValues[2]
+                            val tMatch = Regex("\"url\":\"(https://yt3\.[^\"]+)\"").find(raw.substring(m.range.first, minOf(raw.length, m.range.first + 1500)))
+                            val thumb = tMatch?.groupValues?.getOrNull(1) ?: ""
+                            out.add(mapOf(
+                                "type" to "artist",
+                                "url" to "https://www.youtube.com/channel/$cid",
+                                "title" to cTitle,
+                                "artist" to "Artist",
+                                "img" to thumb
+                            ))
                             if (out.size >= 15) break
                         }
                     }
+                    else -> {}
                 }
-                "Artists" -> {
-                    val info = SearchInfo.getInfo(ServiceList.YouTube, ServiceList.YouTube.searchQHFactory.fromQuery(query))
-                    for (item in info.relatedItems) {
-                        if (item is ChannelInfoItem) {
-                            val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
-                            out.add(mapOf("type" to "artist", "url" to item.url, "title" to (item.name ?: "Artist"), "artist" to "Artist", "img" to thumb))
-                            if (out.size >= 15) break
-                        }
-                    }
-                }
-                else -> {
-                    for (s in searchSongs(query, true)) {
-                        out.add(mapOf("type" to "song", "url" to s.url, "title" to s.title, "artist" to s.artist, "img" to s.thumb))
-                    }
-                }
-            }
-        } catch (_: Exception) {}
+            } catch (_: Exception) {}
+        }
         if (out.isEmpty()) {
             val qMod = when (category) {
                 "Playlists" -> "$query best playlist jukebox"
@@ -435,7 +447,13 @@ object YouTubeHelper {
             }
             val single = (category == "Songs")
             for (s in searchSongs(qMod, single)) {
-                out.add(mapOf("type" to (if (single) "song" else "playlist"), "url" to s.url, "title" to s.title, "artist" to s.artist, "img" to s.thumb))
+                out.add(mapOf(
+                    "type" to (if (single) "song" else "playlist"),
+                    "url" to s.url,
+                    "title" to s.title,
+                    "artist" to s.artist,
+                    "img" to s.thumb
+                ))
             }
         }
         return out
@@ -444,16 +462,26 @@ object YouTubeHelper {
     fun getPlaylistTracks(playlistUrl: String): List<SongItem> {
         init()
         val list = mutableListOf<SongItem>()
-        try {
-            val info = PlaylistInfo.getInfo(ServiceList.YouTube, playlistUrl)
-            for (item in info.relatedItems) {
-                if (item is StreamInfoItem) {
-                    val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
-                    list.add(SongItem(item.url, item.name ?: "Track", item.uploaderName ?: "YouTube Music", thumb))
-                    if (list.size >= 25) break
-                }
+        val pid = Regex("[?&]list=([a-zA-Z0-9_-]+)").find(playlistUrl)?.groupValues?.getOrNull(1) ?: ""
+        if (pid.isNotEmpty()) {
+            val payload = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20240501.00.00\",\"hl\":\"en\",\"gl\":\"IN\"}},\"browseId\":\"VL$pid\"}"
+            val raw = postInnerTube("browse", payload)
+            if (raw.isNotEmpty()) {
+                try {
+                    val vRegex = Regex("\"playlistVideoRenderer\":\{\"videoId\":\"([a-zA-Z0-9_-]{11})\"[\s\S]{0,1200}?\"title\":\{\"runs\":\[\{\"text\":\"([^\"]+)\"")
+                    val seen = mutableSetOf<String>()
+                    for (m in vRegex.findAll(raw)) {
+                        val vid = m.groupValues[1]
+                        if (!seen.add(vid)) continue
+                        val vTitle = m.groupValues[2]
+                        val ownerMatch = Regex("\"shortBylineText\":\{\"runs\":\[\{\"text\":\"([^\"]+)\"").find(m.value)
+                        val artist = ownerMatch?.groupValues?.getOrNull(1) ?: "YouTube Music"
+                        list.add(SongItem("https://www.youtube.com/watch?v=$vid", vTitle, artist, "https://i.ytimg.com/vi/$vid/hqdefault.jpg"))
+                        if (list.size >= 25) break
+                    }
+                } catch (_: Exception) {}
             }
-        } catch (_: Exception) {}
+        }
         return list
     }
 
