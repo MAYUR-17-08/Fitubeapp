@@ -394,6 +394,125 @@ object YouTubeHelper {
 
 
 
+    fun searchByCategory(query: String, category: String): List> {
+        init()
+        val out = ArrayList>()
+        val param = when (category) {
+            "Playlists" -> "EgIQAw%3D%3D"
+            "Albums" -> "EgIQAw%3D%3D"
+            "Artists" -> "EgIQAg%3D%3D"
+            else -> "EgIQAQ%3D%3D"
+        }
+        val searchQ = if (category == "Albums") "$query full album" else query
+        val payload = org.json.JSONObject().apply {
+            put("context", org.json.JSONObject().put("client", org.json.JSONObject().apply {
+                put("clientName", "WEB")
+                put("clientVersion", "2.20240501.00.00")
+                put("hl", "en")
+                put("gl", "IN")
+            }))
+            put("query", searchQ)
+            put("params", param)
+        }.toString()
+        val raw = postInnerTube("search", payload)
+        if (raw.isNotEmpty()) {
+            try {
+                when (category) {
+                    "Playlists", "Albums" -> {
+                        val plRegex = Regex(""""playlistRenderer":\{"playlistId":"([^"]+)","title":\{"simpleText":"([^"]+)"""")
+                        for (m in plRegex.findAll(raw)) {
+                            val pid = m.groupValues[1]
+                            val pTitle = m.groupValues[2]
+                            val slice = raw.substring(m.range.first, minOf(raw.length, m.range.first + 1800))
+                            val vMatch = Regex(""""videoId":"([a-zA-Z0-9_-]{11})"""").find(slice)
+                            val thumb = if (vMatch != null) "https://i.ytimg.com/vi/${vMatch.groupValues[1]}/hqdefault.jpg" else ""
+                            out.add(mapOf(
+                                "type" to (if (category == "Albums") "album" else "playlist"),
+                                "url" to "https://www.youtube.com/playlist?list=$pid",
+                                "title" to pTitle,
+                                "artist" to (if (category == "Albums") "Album" else "Playlist"),
+                                "img" to thumb
+                            ))
+                            if (out.size >= 15) break
+                        }
+                    }
+                    "Artists" -> {
+                        val chRegex = Regex(""""channelRenderer":\{"channelId":"([^"]+)","title":\{"simpleText":"([^"]+)"""")
+                        for (m in chRegex.findAll(raw)) {
+                            val cid = m.groupValues[1]
+                            val cTitle = m.groupValues[2]
+                            val slice = raw.substring(m.range.first, minOf(raw.length, m.range.first + 1500))
+                            val tMatch = Regex(""""url":"(https://yt3\.[^"]+)"""").find(slice)
+                            val thumb = tMatch?.groupValues?.getOrNull(1) ?: ""
+                            out.add(mapOf(
+                                "type" to "artist",
+                                "url" to "https://www.youtube.com/channel/$cid",
+                                "title" to cTitle,
+                                "artist" to "Artist",
+                                "img" to thumb
+                            ))
+                            if (out.size >= 15) break
+                        }
+                    }
+                    else -> {}
+                }
+            } catch (_: Exception) {}
+        }
+        if (out.isEmpty()) {
+            val qMod = when (category) {
+                "Playlists" -> "$query best playlist jukebox"
+                "Albums" -> "$query full album songs"
+                "Artists" -> "$query official artist songs"
+                else -> query
+            }
+            val single = (category == "Songs")
+            for (s in searchSongs(qMod, single)) {
+                out.add(mapOf(
+                    "type" to (if (single) "song" else "playlist"),
+                    "url" to s.url,
+                    "title" to s.title,
+                    "artist" to s.artist,
+                    "img" to s.thumb
+                ))
+            }
+        }
+        return out
+    }
+
+    fun getPlaylistTracks(playlistUrl: String): List<SongItem> {
+        init()
+        val list = ArrayList<SongItem>()
+        val pid = Regex("""[?&]list=([a-zA-Z0-9_-]+)""").find(playlistUrl)?.groupValues?.getOrNull(1) ?: ""
+        if (pid.isNotEmpty()) {
+            val payload = org.json.JSONObject().apply {
+                put("context", org.json.JSONObject().put("client", org.json.JSONObject().apply {
+                    put("clientName", "WEB")
+                    put("clientVersion", "2.20240501.00.00")
+                    put("hl", "en")
+                    put("gl", "IN")
+                }))
+                put("browseId", "VL$pid")
+            }.toString()
+            val raw = postInnerTube("browse", payload)
+            if (raw.isNotEmpty()) {
+                try {
+                    val vRegex = Regex(""""playlistVideoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,1200}?"title":\{"runs":\[\{"text":"([^"]+)"""")
+                    val seen = HashSet<String>()
+                    for (m in vRegex.findAll(raw)) {
+                        val vid = m.groupValues[1]
+                        if (!seen.add(vid)) continue
+                        val vTitle = m.groupValues[2]
+                        val ownerMatch = Regex(""""shortBylineText":\{"runs":\[\{"text":"([^"]+)"""").find(m.value)
+                        val artist = ownerMatch?.groupValues?.getOrNull(1) ?: "YouTube Music"
+                        list.add(SongItem("https://www.youtube.com/watch?v=$vid", vTitle, artist, "https://i.ytimg.com/vi/$vid/hqdefault.jpg"))
+                        if (list.size >= 25) break
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+        return list
+    }
+
     fun getPlayBundle(videoUrl: String): PlayBundle {
         init()
         val videoId = extractVideoId(videoUrl)
