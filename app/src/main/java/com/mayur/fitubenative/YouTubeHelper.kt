@@ -158,31 +158,40 @@ object YouTubeHelper {
         val seen = java.util.HashSet<String>()
         val banned = listOf("jukebox", "nonstop", "non-stop", "mashup", "full album", "all songs", "compilation", "1 hour", "best of", "top 10", "top 20")
 
+        fun parseSearchJson(raw: String) {
+            if (raw.isEmpty()) return
+            var pos = 0
+            while (true) {
+                val idx = raw.indexOf("\"videoRenderer\":", pos)
+                if (idx == -1) break
+                pos = idx + 16
+                val end = minOf(raw.length, idx + 4500)
+                val block = raw.substring(idx, end)
+                val vid = Regex(""""videoId":"([a-zA-Z0-9_-]{11})"""").find(block)?.groupValues?.getOrNull(1) ?: continue
+                if (!seen.add(vid)) continue
+                val title = Regex(""""title":\{"runs":\[\{"text":"([^"]+)"""").find(block)?.groupValues?.getOrNull(1)
+                    ?: Regex(""""title":\{"simpleText":"([^"]+)"""").find(block)?.groupValues?.getOrNull(1)
+                    ?: continue
+                if (singleTracksOnly && banned.any { title.lowercase().contains(it) }) continue
+                val artist = Regex(""""ownerText":\{"runs":\[\{"text":"([^"]+)"""").find(block)?.groupValues?.getOrNull(1)
+                    ?: Regex(""""longBylineText":\{"runs":\[\{"text":"([^"]+)"""").find(block)?.groupValues?.getOrNull(1)
+                    ?: "YouTube Music"
+                list.add(SongItem("https://www.youtube.com/watch?v=$vid", title, artist, "https://i.ytimg.com/vi/$vid/hqdefault.jpg"))
+                if (list.size >= 18) break
+            }
+        }
+
         try {
             val payload = org.json.JSONObject().apply {
                 put("context", org.json.JSONObject().put("client", org.json.JSONObject().apply {
                     put("clientName", "WEB")
-                    put("clientVersion", "2.20240501.00.00")
+                    put("clientVersion", "2.20241101.01.00")
                     put("hl", "en")
                     put("gl", "IN")
                 }))
                 put("query", query)
-                put("params", "EgIQAQ%3D%3D")
             }.toString()
-            val raw = postInnerTube("search", payload)
-            if (raw.isNotEmpty()) {
-                val vrRegex = Regex(""""videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,1800}?"title":\{"runs":\[\{"text":"([^"]+)"""")
-                val ownerRegex = Regex(""""ownerText":\{"runs":\[\{"text":"([^"]+)"""")
-                for (m in vrRegex.findAll(raw)) {
-                    val vid = m.groupValues[1]
-                    if (!seen.add(vid)) continue
-                    val title = m.groupValues[2]
-                    if (singleTracksOnly && banned.any { title.lowercase().contains(it) }) continue
-                    val artist = ownerRegex.find(m.value)?.groupValues?.getOrNull(1) ?: "YouTube Music"
-                    list.add(SongItem("https://www.youtube.com/watch?v=$vid", title, artist, "https://i.ytimg.com/vi/$vid/hqdefault.jpg"))
-                    if (list.size >= 18) break
-                }
-            }
+            parseSearchJson(postInnerTube("search", payload))
         } catch (_: Exception) {}
 
         if (list.isEmpty()) {
