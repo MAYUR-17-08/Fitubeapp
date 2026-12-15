@@ -147,8 +147,62 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        @JavascriptInterface
-        fun getRadioTracks(title: String, artist: String, videoUrl: String, callbackId: String) {
+    @JavascriptInterface
+    fun saveAppStorage(key: String, jsonValue: String) {
+        getSharedPreferences("fitube_permanent_store", MODE_PRIVATE).edit().putString(key, jsonValue).apply()
+    }
+
+    @JavascriptInterface
+    fun loadAppStorage(key: String): String {
+        return getSharedPreferences("fitube_permanent_store", MODE_PRIVATE).getString(key, "") ?: ""
+    }
+
+    @JavascriptInterface
+    fun searchCategory(query: String, category: String, callbackId: String) {
+        scope.launch {
+            try {
+                val items = withContext(Dispatchers.IO) { YouTubeHelper.searchByCategory(query, category) }
+                val arr = JSONArray()
+                for (m in items) {
+                    val obj = JSONObject()
+                    obj.put("type", m["type"] ?: "song")
+                    obj.put("url", m["url"] ?: "")
+                    obj.put("title", m["title"] ?: "")
+                    obj.put("artist", m["artist"] ?: "")
+                    obj.put("img", m["img"] ?: "")
+                    arr.put(obj)
+                }
+                evalJs("resolveBridge('$callbackId', $arr)")
+            } catch (e: Exception) {
+                val err = JSONObject().put("error", e.message ?: "Search failed")
+                evalJs("resolveBridge('$callbackId', $err)")
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun loadRemotePlaylist(url: String, callbackId: String) {
+        scope.launch {
+            try {
+                val items = withContext(Dispatchers.IO) { YouTubeHelper.getPlaylistTracks(url) }
+                val arr = JSONArray()
+                for (s in items) {
+                    val obj = JSONObject()
+                    obj.put("url", s.url)
+                    obj.put("title", s.title)
+                    obj.put("artist", s.artist)
+                    obj.put("img", s.thumb)
+                    arr.put(obj)
+                }
+                evalJs("resolveBridge('$callbackId', $arr)")
+            } catch (_: Exception) {
+                evalJs("resolveBridge('$callbackId', [])")
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun getRadioTracks(title: String, artist: String, videoUrl: String, callbackId: String) {
         scope.launch {
             val songs = withContext(Dispatchers.IO) { YouTubeHelper.getRelatedSongs(videoUrl, title, artist) }
                 val arr = JSONArray()

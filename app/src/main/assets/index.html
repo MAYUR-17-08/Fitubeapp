@@ -173,6 +173,16 @@
       <div class="chip" onclick="selectMood(this, 'Sufi & Soul')">Sufi & Soul</div>
     </div>
 
+    <div class="section" id="recentSection" style="display:none;">
+        <div class="section-header">
+            <div>
+                <div class="section-subtitle">JUMP BACK IN</div>
+                <div class="section-title">Recently Played</div>
+            </div>
+        </div>
+        <div id="recentTracksList" style="padding: 0 12px;"></div>
+    </div>
+
     <div class="section">
       <div class="section-header">
         <div class="section-subtitle">START RADIO FROM A SONG</div>
@@ -231,6 +241,12 @@
         <input type="text" class="search-input" id="searchInput" placeholder="Search songs, artists, albums..." autocomplete="off">
         <button class="icon-btn" id="clearSearchBtn" style="display:none;" onclick="clearSearchInput()">✕</button>
       </div>
+    </div>
+    <div class="chips-scroll" id="searchCatChips" style="padding: 8px 12px 4px; display:none;">
+        <div class="chip active" onclick="setSearchCategory(this, 'Songs')">Songs</div>
+        <div class="chip" onclick="setSearchCategory(this, 'Playlists')">Playlists</div>
+        <div class="chip" onclick="setSearchCategory(this, 'Artists')">Artists</div>
+        <div class="chip" onclick="setSearchCategory(this, 'Albums')">Albums</div>
     </div>
     <div class="suggest-list" id="suggestList"></div>
     <div id="searchResultsList" style="padding: 0 12px;"></div>
@@ -446,33 +462,23 @@
     });
   }
 
-  function callBridgeRadio(title, artist) {
+  function callBridgeRadio(title, artist, url) {
     return new Promise((resolve) => {
-      const id = 'cb_' + (++cbCounter);
-      bridgeCallbacks[id] = resolve;
-      AndroidBridge.getRadioTracks(title, artist, id);
+        const id = 'cb_' + (++cbCounter);
+        bridgeCallbacks[id] = resolve;
+        AndroidBridge.getRadioTracks(title || '', artist || '', url || '', id);
     });
-  }
-
-  function resolveBridge(id, data) {
-    if (bridgeCallbacks[id]) {
-      bridgeCallbacks[id](data);
-      delete bridgeCallbacks[id];
-    }
-  }
-
-  let homeTracks = [];
-  let trendingTracks = [];
-  let queue = [];
-  let lastSearchResults = [];
-  let currentIndex = -1;
-  let isShuffle = false;
-  let isRepeat = false;
-  let suggestTimer = null;
-
-  let likedSongs = JSON.parse(localStorage.getItem('fitube_liked') || '[]');
-  let searchHistory = JSON.parse(localStorage.getItem('fitube_history') || '[]');
-  let playlists = JSON.parse(localStorage.getItem('fitube_playlists') || '[]');
+}
+function writePermanentJson(key, arr) {
+    const raw = JSON.stringify(arr || []);
+    try { localStorage.setItem(key, raw); } catch (e) {}
+    try { if (window.AndroidBridge && AndroidBridge.saveAppStorage) AndroidBridge.saveAppStorage(key, raw); } catch (e) {}
+}
+let likedSongs = readPermanentJson('fitube_liked', []);
+let searchHistory = readPermanentJson('fitube_history', []);
+let playlists = readPermanentJson('fitube_playlists', []);
+let recentTracks = readPermanentJson('fitube_recent', []);
+let activeSearchCategory = 'Songs';
   let trackToAdd = null;
   let activePlaylistId = null;
 
@@ -480,7 +486,7 @@
     return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
-  function savePlaylists() { localStorage.setItem('fitube_playlists', JSON.stringify(playlists)); }
+  function savePlaylists() { writePermanentJson('fitube_playlists', playlists); }
 
   async function loadHome(mood = 'All') {
     const quickMap = {
@@ -544,6 +550,7 @@
 
     document.getElementById('miniPlayer').classList.add('visible');
     document.getElementById('miniThumb').src = track.img;
+    addRecentTrack(track);
     document.getElementById('miniTitle').innerText = track.title;
     document.getElementById('miniArtist').innerText = "Playing via YouTube...";
 
@@ -811,36 +818,125 @@ function toggleTrackInPlaylist(plIdx) {
 
   searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && searchInput.value.trim()) executeSearch(searchInput.value.trim()); });
 
-  async function executeSearch(query) {
+  function addRecentTrack(track) {
+    if (!track || !track.url) return;
+    recentTracks = [track, ...recentTracks.filter(t => t.url !== track.url)].slice(0, 15);
+    writePermanentJson('fitube_recent', recentTracks);
+    renderRecentSection();
+}
+function renderRecentSection() {
+    const sec = document.getElementById('recentSection');
+    const box = document.getElementById('recentTracksList');
+    if (!sec || !box) return;
+    if (!recentTracks.length) { sec.style.display = 'none'; return; }
+    sec.style.display = 'block';
+    box.innerHTML = recentTracks.slice(0, 6).map((t, idx) => `
+        <div class="track-row" style="margin-bottom:8px;" onclick="playRecentIdx(${idx})">
+            <img src="${esc(t.img)}" class="track-thumb">
+            <div class="track-info">
+                <div class="track-title">${esc(t.title)}</div>
+                <div class="track-artist">${esc(t.artist)}</div>
+            </div>
+            <button class="icon-btn" onclick="event.stopPropagation(); openAddToPlaylist(recentTracks[${idx}])">⋮</button>
+        </div>
+    `).join('');
+}
+function playRecentIdx(idx) {
+    const t = recentTracks[idx];
+    if (!t) return;
+    queue = [t];
+    currentIndex = 0;
+    playTrack(t, true);
+}
+function callBridgeSearchCat(query, category) {
+    return new Promise((resolve) => {
+        const id = 'cb_' + (++cbCounter);
+        bridgeCallbacks[id] = resolve;
+        AndroidBridge.searchCategory(query, category, id);
+    });
+}
+function callBridgePlaylistTracks(url) {
+    return new Promise((resolve) => {
+        const id = 'cb_' + (++cbCounter);
+        bridgeCallbacks[id] = resolve;
+        AndroidBridge.loadRemotePlaylist(url, id);
+    });
+}
+function setSearchCategory(el, cat) {
+    activeSearchCategory = cat;
+    document.querySelectorAll('#searchCatChips .chip').forEach(c => c.classList.remove('active'));
+    if (el) el.classList.add('active');
+    const q = searchInput.value.trim();
+    if (q) executeSearch(q);
+}
+async function executeSearch(query) {
     searchInput.value = query;
     document.getElementById('clearSearchBtn').style.display = 'block';
+    document.getElementById('searchCatChips').style.display = 'flex';
     document.getElementById('suggestList').innerHTML = '';
-    document.getElementById('searchResultsList').innerHTML = '<div class="loader">Searching YT Music...</div>';
+    document.getElementById('searchResultsList').innerHTML = `<div class="loader">Searching ${esc(activeSearchCategory)}...</div>`;
 
     searchHistory = [query, ...searchHistory.filter(x => x !== query)].slice(0, 8);
-    localStorage.setItem('fitube_history', JSON.stringify(searchHistory));
+    writePermanentJson('fitube_history', searchHistory);
 
-    const results = await callBridgeSearch(query, false);
+    const results = await callBridgeSearchCat(query, activeSearchCategory);
     if (!Array.isArray(results)) {
-      document.getElementById('searchResultsList').innerHTML = `<div class="loader">${esc(results.error || 'Search failed')}</div>`;
-      return;
+        document.getElementById('searchResultsList').innerHTML = `<div class="loader">${esc(results.error || 'Search failed')}</div>`;
+        return;
+    }
+    if (!results.length) {
+        document.getElementById('searchResultsList').innerHTML = `<div class="loader">No ${esc(activeSearchCategory)} found</div>`;
+        return;
     }
     lastSearchResults = results;
-    document.getElementById('searchResultsList').innerHTML = lastSearchResults.map((t, idx) => `
-      <div class="track-row" style="margin-bottom:8px;" onclick="playSearchIdx(${idx})">
-        <img src="${esc(t.img)}" class="track-thumb">
-        <div class="track-info">
-          <div class="track-title">${esc(t.title)}</div>
-          <div class="track-artist">${esc(t.artist)}</div>
+    document.getElementById('searchResultsList').innerHTML = lastSearchResults.map((t, idx) => {
+        const isSong = (!t.type || t.type === 'song');
+        const badge = isSong ? '' : `<span style="font-size:10px;background:#272727;color:#aaa;padding:2px 6px;border-radius:4px;margin-right:6px;text-transform:uppercase;">${esc(t.type)}</span>`;
+        const menuBtn = isSong ? `<button class="icon-btn" onclick="event.stopPropagation(); openAddToPlaylist(lastSearchResults[${idx}])">⋮</button>` : `<span style="color:#aaa;font-size:18px;">›</span>`;
+        return `
+        <div class="track-row" style="margin-bottom:8px;" onclick="playSearchIdx(${idx})">
+            <img src="${esc(t.img)}" class="track-thumb" style="${t.type === 'artist' ? 'border-radius:50%;' : ''}">
+            <div class="track-info">
+                <div class="track-title">${esc(t.title)}</div>
+                <div class="track-artist">${badge}${esc(t.artist)}</div>
+            </div>
+            ${menuBtn}
         </div>
-        <button class="icon-btn" onclick="event.stopPropagation(); openAddToPlaylist(lastSearchResults[${idx}])">⋮</button>
-      </div>
-    `).join('');
-  }
-
-  function playSearchIdx(index) {
-    const selectedSong = lastSearchResults[index];
-    if (!selectedSong) return;
+    `;}).join('');
+}
+async function playSearchIdx(index) {
+    const selected = lastSearchResults[index];
+    if (!selected) return;
+    if (selected.type === 'playlist' || selected.type === 'album') {
+        document.getElementById('searchResultsList').innerHTML = `<div class="loader">Loading ${esc(selected.title)}...</div>`;
+        const tracks = await callBridgePlaylistTracks(selected.url);
+        if (Array.isArray(tracks) && tracks.length > 0) {
+            lastSearchResults = tracks;
+            document.getElementById('searchResultsList').innerHTML = tracks.map((t, idx) => `
+                <div class="track-row" style="margin-bottom:8px;" onclick="playSearchIdx(${idx})">
+                    <img src="${esc(t.img)}" class="track-thumb">
+                    <div class="track-info">
+                        <div class="track-title">${esc(t.title)}</div>
+                        <div class="track-artist">${esc(t.artist)}</div>
+                    </div>
+                    <button class="icon-btn" onclick="event.stopPropagation(); openAddToPlaylist(lastSearchResults[${idx}])">⋮</button>
+                </div>
+            `).join('');
+            queue = [...tracks];
+            currentIndex = 0;
+            playTrack(queue[0], false);
+        } else {
+            executeSearch(selected.title);
+        }
+        return;
+    }
+    if (selected.type === 'artist') {
+        activeSearchCategory = 'Songs';
+        document.querySelectorAll('#searchCatChips .chip').forEach((c, i) => c.classList.toggle('active', i === 0));
+        executeSearch(selected.title + ' songs');
+        return;
+    }
+    const selectedSong = selected;
     queue = [selectedSong];
     currentIndex = 0;
     closeSearch();
@@ -852,7 +948,7 @@ function toggleTrackInPlaylist(plIdx) {
     const track = queue[currentIndex];
     const exists = likedSongs.find(s => s.url === track.url);
     likedSongs = exists ? likedSongs.filter(s => s.url !== track.url) : [track, ...likedSongs];
-    localStorage.setItem('fitube_liked', JSON.stringify(likedSongs));
+    writePermanentJson('fitube_liked', likedSongs);
     updateLikeIcon(track.url);
   }
 
@@ -892,7 +988,8 @@ function toggleTrackInPlaylist(plIdx) {
     if (tab === 'library') renderLibrary();
   }
 
-  loadHome('All');
+  renderRecentSection();
+loadHome('All');
 </script>
 </body>
 </html>

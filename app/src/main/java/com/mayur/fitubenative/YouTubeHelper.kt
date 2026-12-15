@@ -307,44 +307,64 @@ object YouTubeHelper {
         return null
     }
 
+    private fun postInnerTube(endpoint: String, payload: String): String {
+        return try {
+            val conn = java.net.URL("https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false").openConnection() as java.net.HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 7000
+            conn.readTimeout = 7000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
+        } catch (_: Exception) { "" }
+    }
+
     fun getRelatedSongs(videoUrl: String, title: String, artist: String): List<SongItem> {
         init()
         val results = mutableListOf<SongItem>()
         val seenKeys = mutableSetOf<String>()
         val banned = listOf("jukebox", "nonstop", "non-stop", "mashup", "full album", "all songs", "compilation", "1 hour", "best of", "top 10", "top 20", "slowed", "reverb", "status", "ringtone", "cover", "karaoke", "instrumental")
-        fun normKey(t: String): String = t.lowercase().replace(Regex("\\(.*?\\)|\\[.*?\\]|8k|4k|hd|official|lyrical|full video|video song|audio|song", RegexOption.IGNORE_CASE), "").replace(Regex("[^a-z0-9]"), "").take(18)
+        fun normKey(t: String): String = t.lowercase().replace(Regex("\(.*?\)|\[.*?\]|8k|4k|hd|official|lyrical|full video|video song|audio|song", RegexOption.IGNORE_CASE), "").replace(Regex("[^a-z0-9]"), "").take(18)
         val baseKey = normKey(title)
         if (baseKey.isNotEmpty()) seenKeys.add(baseKey)
         val artistKey = artist.lowercase().trim()
         var sameArtist = 0
 
-        try {
-            if (videoUrl.isNotEmpty()) {
-                val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-                for (item in info.relatedItems) {
-                    if (item is StreamInfoItem && item.duration in 90..420) {
-                        val name = item.name ?: continue
-                        val tLow = name.lowercase()
-                        if (!isMusicTrack(name) || banned.any { tLow.contains(it) }) continue
-                        val k = normKey(name)
+        val vid = Regex("(?:v=|youtu\.be/|embed/)([a-zA-Z0-9_-]{11})").find(videoUrl)?.groupValues?.getOrNull(1) ?: ""
+        if (vid.isNotEmpty()) {
+            val body = "{\"context\":{\"client\":{\"clientName\":\"WEB_REMIX\",\"clientVersion\":\"1.20240501.01.00\",\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$vid\",\"playlistId\":\"RDAMVM$vid\"}"
+            val raw = postInnerTube("next", body)
+            if (raw.isNotEmpty()) {
+                try {
+                    val rendererRegex = Regex("\"playlistPanelVideoRenderer\":\{\"title\":\{\"runs\":\[\{\"text\":\"([^\"]+)\"\}\][\s\S]{0,1200}?\"videoId\":\"([a-zA-Z0-9_-]{11})\"")
+                    val bylineRegex = Regex("\"longBylineText\":\{\"runs\":\[\{\"text\":\"([^\"]+)\"")
+                    for (m in rendererRegex.findAll(raw)) {
+                        val rTitle = m.groupValues[1]
+                        val rVid = m.groupValues[2]
+                        if (rVid == vid) continue
+                        val tLow = rTitle.lowercase()
+                        if (banned.any { tLow.contains(it) }) continue
+                        val k = normKey(rTitle)
                         if (k.isEmpty() || seenKeys.contains(k)) continue
-                        val up = item.uploaderName ?: "YouTube Music"
-                        val aLow = up.lowercase()
+                        val chunk = m.value
+                        val rArtist = bylineRegex.find(chunk)?.groupValues?.getOrNull(1) ?: "YouTube Music"
+                        val aLow = rArtist.lowercase()
                         if (artistKey.isNotEmpty() && (aLow.contains(artistKey) || tLow.contains(artistKey))) {
                             if (sameArtist >= 1) continue
                             sameArtist++
                         }
                         seenKeys.add(k)
-                        val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
-                        results.add(SongItem(item.url, name, up, thumb))
+                        results.add(SongItem("https://www.youtube.com/watch?v=$rVid", rTitle, rArtist, "https://i.ytimg.com/vi/$rVid/hqdefault.jpg"))
                         if (results.size >= 6) break
                     }
-                }
+                } catch (_: Exception) {}
             }
-        } catch (_: Exception) {}
+        }
 
-        if (results.size < 4) {
-            val cleanTitle = title.replace(Regex("\\(.*?\\)|\\[.*?\\]|8k|4k|official|lyrical|full video|video song|audio", RegexOption.IGNORE_CASE), "").trim()
+        if (results.size < 6) {
+            val cleanTitle = title.replace(Regex("\(.*?\)|\[.*?\]|8k|4k|official|lyrical|full video|video song|audio", RegexOption.IGNORE_CASE), "").trim()
             val fallbackQ = if (cleanTitle.isNotEmpty()) "$cleanTitle bollywood hit songs" else "bollywood romantic hit songs"
             for (s in searchSongs(fallbackQ, true)) {
                 val tLow = s.title.lowercase()
@@ -362,6 +382,79 @@ object YouTubeHelper {
             }
         }
         return results.take(6)
+    }
+
+    fun searchByCategory(query: String, category: String): List> {
+        init()
+        val out = mutableListOf>()
+        try {
+            when (category) {
+                "Playlists" -> {
+                    val info = SearchInfo.getInfo(ServiceList.YouTube, ServiceList.YouTube.searchQHFactory.fromQuery("$query playlist"))
+                    for (item in info.relatedItems) {
+                        if (item is PlaylistInfoItem) {
+                            val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
+                            out.add(mapOf("type" to "playlist", "url" to item.url, "title" to (item.name ?: "Playlist"), "artist" to (item.uploaderName ?: "YouTube Playlist"), "img" to thumb))
+                            if (out.size >= 15) break
+                        }
+                    }
+                }
+                "Albums" -> {
+                    val info = SearchInfo.getInfo(ServiceList.YouTube, ServiceList.YouTube.searchQHFactory.fromQuery("$query full album playlist"))
+                    for (item in info.relatedItems) {
+                        if (item is PlaylistInfoItem) {
+                            val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
+                            out.add(mapOf("type" to "album", "url" to item.url, "title" to (item.name ?: "Album"), "artist" to (item.uploaderName ?: "Album"), "img" to thumb))
+                            if (out.size >= 15) break
+                        }
+                    }
+                }
+                "Artists" -> {
+                    val info = SearchInfo.getInfo(ServiceList.YouTube, ServiceList.YouTube.searchQHFactory.fromQuery(query))
+                    for (item in info.relatedItems) {
+                        if (item is ChannelInfoItem) {
+                            val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
+                            out.add(mapOf("type" to "artist", "url" to item.url, "title" to (item.name ?: "Artist"), "artist" to "Artist", "img" to thumb))
+                            if (out.size >= 15) break
+                        }
+                    }
+                }
+                else -> {
+                    for (s in searchSongs(query, true)) {
+                        out.add(mapOf("type" to "song", "url" to s.url, "title" to s.title, "artist" to s.artist, "img" to s.thumb))
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        if (out.isEmpty()) {
+            val qMod = when (category) {
+                "Playlists" -> "$query best playlist jukebox"
+                "Albums" -> "$query full album songs"
+                "Artists" -> "$query official artist songs"
+                else -> query
+            }
+            val single = (category == "Songs")
+            for (s in searchSongs(qMod, single)) {
+                out.add(mapOf("type" to (if (single) "song" else "playlist"), "url" to s.url, "title" to s.title, "artist" to s.artist, "img" to s.thumb))
+            }
+        }
+        return out
+    }
+
+    fun getPlaylistTracks(playlistUrl: String): List<SongItem> {
+        init()
+        val list = mutableListOf<SongItem>()
+        try {
+            val info = PlaylistInfo.getInfo(ServiceList.YouTube, playlistUrl)
+            for (item in info.relatedItems) {
+                if (item is StreamInfoItem) {
+                    val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
+                    list.add(SongItem(item.url, item.name ?: "Track", item.uploaderName ?: "YouTube Music", thumb))
+                    if (list.size >= 25) break
+                }
+            }
+        } catch (_: Exception) {}
+        return list
     }
 
     fun getPlayBundle(videoUrl: String): PlayBundle {
