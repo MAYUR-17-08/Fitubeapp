@@ -152,56 +152,159 @@ object YouTubeHelper {
         }
     }
 
-    fun searchSongs(query: String, singleOnly: Boolean = false): List<SongItem> {
+    fun searchSongs(query: String, singleTracksOnly: Boolean = false): List<SongItem> {
+        val apiResults = searchViaDataApi(query, singleTracksOnly)
+        if (apiResults.isNotEmpty()) return apiResults
+
         init()
-        val list = ArrayList<SongItem>()
-        val seen = java.util.HashSet<String>()
-        val banned = listOf("jukebox", "nonstop", "non-stop", "mashup", "full album", "all songs", "compilation", "1 hour", "best of", "top 10", "top 20")
+        val yt = ServiceList.YouTube
+        val extractor = yt.getSearchExtractor(query)
+        extractor.fetchPage()
+        val list = mutableListOf<SongItem>()
+        for (item in extractor.initialPage.items) {
+            if (item is StreamInfoItem) {
+                val name = item.name ?: continue
+                if (!isMusicTrack(name)) continue
+                if (singleTracksOnly && (item.duration < 60 || item.duration > 480)) continue
+                if (!singleTracksOnly && item.duration < 30) continue
 
-        // 1. Primary: Fast InnerTube /search JSON API (bypasses NewPipe SearchInfo blocks)
-        try {
-            val payload = org.json.JSONObject().apply {
-                put("context", org.json.JSONObject().put("client", org.json.JSONObject().apply {
-                    put("clientName", "WEB")
-                    put("clientVersion", "2.20240501.00.00")
-                    put("hl", "en")
-                    put("gl", "IN")
-                }))
-                put("query", query)
-                put("params", "EgIQAQ%3D%3D")
-            }.toString()
-            val raw = postInnerTube("search", payload)
-            if (raw.isNotEmpty()) {
-                val vrRegex = Regex(""""videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,1800}?"title":\{"runs":\[\{"text":"([^"]+)"""")
-                val ownerRegex = Regex(""""ownerText":\{"runs":\[\{"text":"([^"]+)"""")
-                for (m in vrRegex.findAll(raw)) {
-                    val vid = m.groupValues[1]
-                    if (!seen.add(vid)) continue
-                    val title = m.groupValues[2]
-                    if (singleOnly && banned.any { title.lowercase().contains(it) }) continue
-                    val artist = ownerRegex.find(m.value)?.groupValues?.getOrNull(1) ?: "YouTube Music"
-                    list.add(SongItem("https://www.youtube.com/watch?v=$vid", title, artist, "https://i.ytimg.com/vi/$vid/hqdefault.jpg"))
-                    if (list.size >= 18) break
-                }
+                val thumbUrl = item.thumbnails.lastOrNull()?.url ?: ""
+                list.add(
+                    SongItem(
+                        title = name,
+                        artist = item.uploaderName ?: "YouTube Music",
+                        url = item.url,
+                        thumb = thumbUrl
+                    )
+                )
             }
-        } catch (_: Exception) {}
-
-        // 2. Fallback: NewPipe SearchInfo if InnerTube returned empty
-        if (list.isEmpty()) {
-            try {
-                val info = SearchInfo.getInfo(ServiceList.YouTube, ServiceList.YouTube.searchQHFactory.fromQuery(query))
-                for (item in info.relatedItems) {
-                    if (item is StreamInfoItem) {
-                        val title = item.name ?: continue
-                        if (singleOnly && banned.any { title.lowercase().contains(it) }) continue
-                        val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: ""
-                        list.add(SongItem(item.url, title, item.uploaderName ?: "YouTube Music", thumb))
-                        if (list.size >= 18) break
-                    }
-                }
-            } catch (_: Exception) {}
         }
         return list
+    }
+
+    data class PlayBundle(
+        val streamUrl: String?,
+        val relatedSongs: List<SongItem>,
+        val userAgent: String
+    )
+
+    // Extracts unencrypted direct audio URLs using ANDROID_VR & TVHTML5_EMBED InnerTube clients
+    private fun fetchInnerTubeAudio(videoId: String): Pair<String, String>? {
+        data class ClientSpec(
+            val name: String,
+            val version: String,
+            val ua: String,
+            val extraClientFields: Map<String, Any>,
+            val isEmbed: Boolean = false
+        )
+
+        val clients = listOf(
+            ClientSpec(
+                name = "ANDROID_VR",
+                version = "1.60.19",
+                ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                extraClientFields = mapOf(
+                    "deviceMake" to "Oculus",
+                    "deviceModel" to "Quest 3",
+                    "androidSdkVersion" to 32,
+                    "osName" to "Android",
+                    "osVersion" to "12L"
+                )
+            ),
+            ClientSpec(
+                name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                version = "2.0",
+                ua = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                extraClientFields = emptyMap(),
+                isEmbed = true
+            ),
+            ClientSpec(
+                name = "IOS",
+                version = "20.10.4",
+                ua = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                extraClientFields = mapOf(
+                    "deviceMake" to "Apple",
+                    "deviceModel" to "iPhone16,2"
+                )
+            )
+        )
+
+        for (spec in clients) {
+            try {
+                val clientObj = JSONObject().apply {
+                    put("clientName", spec.name)
+                    put("clientVersion", spec.version)
+                    put("hl", "en")
+                    put("gl", "IN")
+                    spec.extraClientFields.forEach { (k, v) -> put(k, v) }
+                }
+
+                val contextObj = JSONObject().apply {
+                    put("client", clientObj)
+                    if (spec.isEmbed) {
+                        put("thirdParty", JSONObject().apply {
+                            put("embedUrl", "https://www.youtube.com/")
+                        })
+                    }
+                }
+
+                val payload = JSONObject().apply {
+                    put("videoId", videoId)
+                    put("context", contextObj)
+                    put("contentCheckOk", true)
+                    put("racyCheckOk", true)
+                }
+
+                val req = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("User-Agent", spec.ua)
+                    .header("Content-Type", "application/json")
+                    .build()
+
+                val respBody = httpClient.newCall(req).execute().body?.string() ?: continue
+                val json = JSONObject(respBody)
+                val streamingData = json.optJSONObject("streamingData") ?: continue
+
+                var bestM4aUrl: String? = null
+                var bestM4aBitrate = -1
+                var fallbackAudioUrl: String? = null
+                var fallbackBitrate = -1
+
+                val adaptive = streamingData.optJSONArray("adaptiveFormats")
+                if (adaptive != null) {
+                    for (i in 0 until adaptive.length()) {
+                        val fmt = adaptive.getJSONObject(i)
+                        val mime = fmt.optString("mimeType", "")
+                        val directUrl = fmt.optString("url", "")
+                        if (mime.startsWith("audio/") && directUrl.isNotEmpty()) {
+                            val bitrate = fmt.optInt("bitrate", 0)
+                            if (mime.contains("mp4") && bitrate > bestM4aBitrate) {
+                                bestM4aBitrate = bitrate
+                                bestM4aUrl = directUrl
+                            }
+                            if (bitrate > fallbackBitrate) {
+                                fallbackBitrate = bitrate
+                                fallbackAudioUrl = directUrl
+                            }
+                        }
+                    }
+                }
+
+                // Also check combined formats if adaptive audio had no direct url
+                if (bestM4aUrl == null && fallbackAudioUrl == null) {
+                    val formats = streamingData.optJSONArray("formats")
+                    if (formats != null && formats.length() > 0) {
+                        val directUrl = formats.getJSONObject(0).optString("url", "")
+                        if (directUrl.isNotEmpty()) fallbackAudioUrl = directUrl
+                    }
+                }
+
+                val chosen = bestM4aUrl ?: fallbackAudioUrl
+                if (chosen != null) return Pair(chosen, spec.ua)
+            } catch (_: Exception) {}
+        }
+        return null
     }
 
     private fun postInnerTube(endpoint: String, payload: String): String {
