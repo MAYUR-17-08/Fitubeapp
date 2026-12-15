@@ -326,20 +326,29 @@ object YouTubeHelper {
         val results = mutableListOf<SongItem>()
         val seenKeys = mutableSetOf<String>()
         val banned = listOf("jukebox", "nonstop", "non-stop", "mashup", "full album", "all songs", "compilation", "1 hour", "best of", "top 10", "top 20", "slowed", "reverb", "status", "ringtone", "cover", "karaoke", "instrumental")
-        fun normKey(t: String): String = t.lowercase().replace(Regex("\(.*?\)|\[.*?\]|8k|4k|hd|official|lyrical|full video|video song|audio|song", RegexOption.IGNORE_CASE), "").replace(Regex("[^a-z0-9]"), "").take(18)
+        fun normKey(t: String): String = t.lowercase().replace(Regex("""\(.*?\)|\[.*?\]|8k|4k|hd|official|lyrical|full video|video song|audio|song""", RegexOption.IGNORE_CASE), "").replace(Regex("""[^a-z0-9]"""), "").take(18)
         val baseKey = normKey(title)
         if (baseKey.isNotEmpty()) seenKeys.add(baseKey)
         val artistKey = artist.lowercase().trim()
         var sameArtist = 0
 
-        val vid = Regex("(?:v=|youtu\.be/|embed/)([a-zA-Z0-9_-]{11})").find(videoUrl)?.groupValues?.getOrNull(1) ?: ""
+        val vid = Regex("""(?:v=|youtu\.be/|embed/)([a-zA-Z0-9_-]{11})""").find(videoUrl)?.groupValues?.getOrNull(1) ?: ""
         if (vid.isNotEmpty()) {
-            val body = "{\"context\":{\"client\":{\"clientName\":\"WEB_REMIX\",\"clientVersion\":\"1.20240501.01.00\",\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$vid\",\"playlistId\":\"RDAMVM$vid\"}"
-            val raw = postInnerTube("next", body)
+            val payload = org.json.JSONObject().apply {
+                put("context", org.json.JSONObject().put("client", org.json.JSONObject().apply {
+                    put("clientName", "WEB_REMIX")
+                    put("clientVersion", "1.20240501.01.00")
+                    put("hl", "en")
+                    put("gl", "IN")
+                }))
+                put("videoId", vid)
+                put("playlistId", "RDAMVM$vid")
+            }.toString()
+            val raw = postInnerTube("next", payload)
             if (raw.isNotEmpty()) {
                 try {
-                    val rendererRegex = Regex("\"playlistPanelVideoRenderer\":\{\"title\":\{\"runs\":\[\{\"text\":\"([^\"]+)\"\}\][\s\S]{0,1200}?\"videoId\":\"([a-zA-Z0-9_-]{11})\"")
-                    val bylineRegex = Regex("\"longBylineText\":\{\"runs\":\[\{\"text\":\"([^\"]+)\"")
+                    val rendererRegex = Regex(""""playlistPanelVideoRenderer":\{"title":\{"runs":\[\{"text":"([^"]+)"\}\][\s\S]{0,1200}?"videoId":"([a-zA-Z0-9_-]{11})"""")
+                    val bylineRegex = Regex(""""longBylineText":\{"runs":\[\{"text":"([^"]+)"""")
                     for (m in rendererRegex.findAll(raw)) {
                         val rTitle = m.groupValues[1]
                         val rVid = m.groupValues[2]
@@ -348,8 +357,7 @@ object YouTubeHelper {
                         if (banned.any { tLow.contains(it) }) continue
                         val k = normKey(rTitle)
                         if (k.isEmpty() || seenKeys.contains(k)) continue
-                        val chunk = m.value
-                        val rArtist = bylineRegex.find(chunk)?.groupValues?.getOrNull(1) ?: "YouTube Music"
+                        val rArtist = bylineRegex.find(m.value)?.groupValues?.getOrNull(1) ?: "YouTube Music"
                         val aLow = rArtist.lowercase()
                         if (artistKey.isNotEmpty() && (aLow.contains(artistKey) || tLow.contains(artistKey))) {
                             if (sameArtist >= 1) continue
@@ -364,7 +372,7 @@ object YouTubeHelper {
         }
 
         if (results.size < 6) {
-            val cleanTitle = title.replace(Regex("\(.*?\)|\[.*?\]|8k|4k|official|lyrical|full video|video song|audio", RegexOption.IGNORE_CASE), "").trim()
+            val cleanTitle = title.replace(Regex("""\(.*?\)|\[.*?\]|8k|4k|official|lyrical|full video|video song|audio""", RegexOption.IGNORE_CASE), "").trim()
             val fallbackQ = if (cleanTitle.isNotEmpty()) "$cleanTitle bollywood hit songs" else "bollywood romantic hit songs"
             for (s in searchSongs(fallbackQ, true)) {
                 val tLow = s.title.lowercase()
@@ -387,25 +395,34 @@ object YouTubeHelper {
     fun searchByCategory(query: String, category: String): List> {
         init()
         val out = mutableListOf>()
-        val qEsc = query.replace("\", "\\").replace("\"", "\\"")
         val param = when (category) {
             "Playlists" -> "EgIQAw%3D%3D"
             "Albums" -> "EgIQAw%3D%3D"
             "Artists" -> "EgIQAg%3D%3D"
             else -> "EgIQAQ%3D%3D"
         }
-        val searchQ = if (category == "Albums") "$qEsc full album" else qEsc
-        val payload = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20240501.00.00\",\"hl\":\"en\",\"gl\":\"IN\"}},\"query\":\"$searchQ\",\"params\":\"$param\"}"
+        val searchQ = if (category == "Albums") "$query full album" else query
+        val payload = org.json.JSONObject().apply {
+            put("context", org.json.JSONObject().put("client", org.json.JSONObject().apply {
+                put("clientName", "WEB")
+                put("clientVersion", "2.20240501.00.00")
+                put("hl", "en")
+                put("gl", "IN")
+            }))
+            put("query", searchQ)
+            put("params", param)
+        }.toString()
         val raw = postInnerTube("search", payload)
         if (raw.isNotEmpty()) {
             try {
                 when (category) {
                     "Playlists", "Albums" -> {
-                        val plRegex = Regex("\"playlistRenderer\":\{\"playlistId\":\"([^\"]+)\",\"title\":\{\"simpleText\":\"([^\"]+)\"")
+                        val plRegex = Regex(""""playlistRenderer":\{"playlistId":"([^"]+)","title":\{"simpleText":"([^"]+)"""")
                         for (m in plRegex.findAll(raw)) {
                             val pid = m.groupValues[1]
                             val pTitle = m.groupValues[2]
-                            val vMatch = Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"").find(raw.substring(m.range.first, minOf(raw.length, m.range.first + 1800)))
+                            val slice = raw.substring(m.range.first, minOf(raw.length, m.range.first + 1800))
+                            val vMatch = Regex(""""videoId":"([a-zA-Z0-9_-]{11})"""").find(slice)
                             val thumb = if (vMatch != null) "https://i.ytimg.com/vi/${vMatch.groupValues[1]}/hqdefault.jpg" else ""
                             out.add(mapOf(
                                 "type" to (if (category == "Albums") "album" else "playlist"),
@@ -418,11 +435,12 @@ object YouTubeHelper {
                         }
                     }
                     "Artists" -> {
-                        val chRegex = Regex("\"channelRenderer\":\{\"channelId\":\"([^\"]+)\",\"title\":\{\"simpleText\":\"([^\"]+)\"")
+                        val chRegex = Regex(""""channelRenderer":\{"channelId":"([^"]+)","title":\{"simpleText":"([^"]+)"""")
                         for (m in chRegex.findAll(raw)) {
                             val cid = m.groupValues[1]
                             val cTitle = m.groupValues[2]
-                            val tMatch = Regex("\"url\":\"(https://yt3\.[^\"]+)\"").find(raw.substring(m.range.first, minOf(raw.length, m.range.first + 1500)))
+                            val slice = raw.substring(m.range.first, minOf(raw.length, m.range.first + 1500))
+                            val tMatch = Regex(""""url":"(https://yt3\.[^"]+)"""").find(slice)
                             val thumb = tMatch?.groupValues?.getOrNull(1) ?: ""
                             out.add(mapOf(
                                 "type" to "artist",
@@ -462,19 +480,27 @@ object YouTubeHelper {
     fun getPlaylistTracks(playlistUrl: String): List<SongItem> {
         init()
         val list = mutableListOf<SongItem>()
-        val pid = Regex("[?&]list=([a-zA-Z0-9_-]+)").find(playlistUrl)?.groupValues?.getOrNull(1) ?: ""
+        val pid = Regex("""[?&]list=([a-zA-Z0-9_-]+)""").find(playlistUrl)?.groupValues?.getOrNull(1) ?: ""
         if (pid.isNotEmpty()) {
-            val payload = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20240501.00.00\",\"hl\":\"en\",\"gl\":\"IN\"}},\"browseId\":\"VL$pid\"}"
+            val payload = org.json.JSONObject().apply {
+                put("context", org.json.JSONObject().put("client", org.json.JSONObject().apply {
+                    put("clientName", "WEB")
+                    put("clientVersion", "2.20240501.00.00")
+                    put("hl", "en")
+                    put("gl", "IN")
+                }))
+                put("browseId", "VL$pid")
+            }.toString()
             val raw = postInnerTube("browse", payload)
             if (raw.isNotEmpty()) {
                 try {
-                    val vRegex = Regex("\"playlistVideoRenderer\":\{\"videoId\":\"([a-zA-Z0-9_-]{11})\"[\s\S]{0,1200}?\"title\":\{\"runs\":\[\{\"text\":\"([^\"]+)\"")
+                    val vRegex = Regex(""""playlistVideoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,1200}?"title":\{"runs":\[\{"text":"([^"]+)"""")
                     val seen = mutableSetOf<String>()
                     for (m in vRegex.findAll(raw)) {
                         val vid = m.groupValues[1]
                         if (!seen.add(vid)) continue
                         val vTitle = m.groupValues[2]
-                        val ownerMatch = Regex("\"shortBylineText\":\{\"runs\":\[\{\"text\":\"([^\"]+)\"").find(m.value)
+                        val ownerMatch = Regex(""""shortBylineText":\{"runs":\[\{"text":"([^"]+)"""").find(m.value)
                         val artist = ownerMatch?.groupValues?.getOrNull(1) ?: "YouTube Music"
                         list.add(SongItem("https://www.youtube.com/watch?v=$vid", vTitle, artist, "https://i.ytimg.com/vi/$vid/hqdefault.jpg"))
                         if (list.size >= 25) break
