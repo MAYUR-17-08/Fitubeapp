@@ -420,9 +420,9 @@ object YouTubeHelper {
         return arr
     }
 
-    data class PlayBundle(val audioUrl: String, val lyrics: String, val durationMs: Long)
+    data class PlayBundle(val audioUrl: String, val lyrics: String, val related: List<SongItem>)
 
-    private fun fetchInnerTubeAudio(videoId: String): PlayBundle? {
+    private fun fetchInnerTubeAudio(videoId: String): Pair<String, String>? {
         val clients = listOf(
             Triple("ANDROID_VR", "1.56.21", "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; Quest 3 Build/SQ3A.220605.009.A1) gzip"),
             Triple("IOS", "19.29.1", "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)"),
@@ -456,7 +456,6 @@ object YouTubeHelper {
                     val adaptive = sd.optJSONArray("adaptiveFormats")
                     var bestAudio = ""
                     var bestBitrate = -1
-                    var durMs = 0L
                     if (adaptive != null) {
                         for (i in 0 until adaptive.length()) {
                             val fmt = adaptive.getJSONObject(i)
@@ -467,13 +466,12 @@ object YouTubeHelper {
                                 if (br > bestBitrate) {
                                     bestBitrate = br
                                     bestAudio = url
-                                    durMs = fmt.optString("approxDurationMs", "0").toLongOrNull() ?: 0L
                                 }
                             }
                         }
                     }
                     if (bestAudio.isNotEmpty()) {
-                        return PlayBundle(bestAudio, "", durMs)
+                        return Pair(bestAudio, "")
                     }
                 }
             } catch (_: Exception) {}
@@ -481,7 +479,7 @@ object YouTubeHelper {
         return null
     }
 
-    fun getPlayBundle(videoUrl: String): PlayBundle {
+    fun getPlayBundle(    fun getPlayBundle(videoUrl: String): PlayBundle {
         init()
         val videoId = extractVideoId(videoUrl)
         var streamUrl: String? = null
