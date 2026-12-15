@@ -518,7 +518,7 @@ object YouTubeHelper {
         return arr
     }
 
-    fun getPlayBundle(    fun getPlayBundle(    fun getPlayBundle(videoUrl: String): PlayBundle {
+    fun getPlayBundle(videoUrl: String): PlayBundle {
         init()
         val videoId = extractVideoId(videoUrl)
         var streamUrl: String? = null

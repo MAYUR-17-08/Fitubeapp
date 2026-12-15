@@ -183,37 +183,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     @JavascriptInterface
-    fun getRadioTracks(    @JavascriptInterface
-    fun getRadioTracks(    @JavascriptInterface
     fun getRadioTracks(title: String, artist: String, videoUrl: String, callbackId: String) {
         scope.launch {
             val songs = withContext(Dispatchers.IO) { YouTubeHelper.getRelatedSongs(videoUrl, title, artist) }
-                val arr = JSONArray()
-                for (s in songs) {
-                    val obj = JSONObject()
-                    obj.put("url", s.url)
-                    obj.put("title", s.title)
-                    obj.put("artist", s.artist)
-                    obj.put("img", s.thumb)
-                    arr.put(obj)
-                }
-                evalJs("resolveBridge('$callbackId', $arr)")
+            val arr = JSONArray()
+            for (s in songs) {
+                val obj = JSONObject()
+                obj.put("url", s.url)
+                obj.put("title", s.title)
+                obj.put("artist", s.artist)
+                obj.put("img", s.thumb)
+                arr.put(obj)
             }
-        }
-
-        @JavascriptInterface
-        fun updateNotification(title: String, artist: String, isPlaying: Boolean) {
-            val intent = Intent(this@MainActivity, PlaybackService::class.java).apply {
-                action = PlaybackService.ACTION_UPDATE
-                putExtra("title", title)
-                putExtra("artist", artist)
-                putExtra("isPlaying", isPlaying)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent)
-            } else {
-                startService(intent)
-            }
+            evalJs("resolveBridge('$callbackId', $arr)")
         }
     }
 
