@@ -569,7 +569,7 @@ let activeSearchCategory = 'Songs';
     }
 
     if (buildRadio) {
-      const related = await callBridgeRadio(track.title, track.artist);
+      const related = await callBridgeRadio(track.title, track.artist, track.url);
       if (Array.isArray(related) && related.length > 0 && currentIndex >= 0) {
         const currentSong = queue[currentIndex];
         queue = [currentSong, ...related.filter(r => r.url !== currentSong.url)];
