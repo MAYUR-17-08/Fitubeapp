@@ -420,7 +420,7 @@ object YouTubeHelper {
         return arr
     }
 
-    data class PlayBundle(val audioUrl: String, val lyrics: String, val related: List<SongItem>)
+    data class PlayBundle(val audioUrl: String, val related: List<SongItem>, val lyrics: String)
 
     private fun fetchInnerTubeAudio(videoId: String): Pair<String, String>? {
         val clients = listOf(
@@ -479,7 +479,7 @@ object YouTubeHelper {
         return null
     }
 
-    fun getPlayBundle(    fun getPlayBundle(videoUrl: String): PlayBundle {
+    fun getPlayBundle(videoUrl: String): PlayBundle {
         init()
         val videoId = extractVideoId(videoUrl)
         var streamUrl: String? = null
