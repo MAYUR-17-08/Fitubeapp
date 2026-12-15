@@ -420,6 +420,67 @@ object YouTubeHelper {
         return arr
     }
 
+    data class PlayBundle(val audioUrl: String, val lyrics: String, val durationMs: Long)
+
+    private fun fetchInnerTubeAudio(videoId: String): PlayBundle? {
+        val clients = listOf(
+            Triple("ANDROID_VR", "1.56.21", "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; Quest 3 Build/SQ3A.220605.009.A1) gzip"),
+            Triple("IOS", "19.29.1", "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)"),
+            Triple("ANDROID", "19.29.37", "com.google.android.youtube/19.29.37 (Linux; U; Android 11) gzip")
+        )
+        for ((cName, cVer, ua) in clients) {
+            try {
+                val payload = org.json.JSONObject().apply {
+                    put("context", org.json.JSONObject().put("client", org.json.JSONObject().apply {
+                        put("clientName", cName)
+                        put("clientVersion", cVer)
+                        put("hl", "en")
+                        put("gl", "IN")
+                    }))
+                    put("videoId", videoId)
+                    put("contentCheckOk", true)
+                    put("racyCheckOk", true)
+                }.toString()
+                val conn = java.net.URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 7000
+                conn.readTimeout = 7000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setRequestProperty("User-Agent", ua)
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode in 200..299) {
+                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = org.json.JSONObject(raw)
+                    val sd = json.optJSONObject("streamingData") ?: continue
+                    val adaptive = sd.optJSONArray("adaptiveFormats")
+                    var bestAudio = ""
+                    var bestBitrate = -1
+                    var durMs = 0L
+                    if (adaptive != null) {
+                        for (i in 0 until adaptive.length()) {
+                            val fmt = adaptive.getJSONObject(i)
+                            val mime = fmt.optString("mimeType", "")
+                            val url = fmt.optString("url", "")
+                            if (mime.startsWith("audio/") && url.isNotEmpty()) {
+                                val br = fmt.optInt("bitrate", 0)
+                                if (br > bestBitrate) {
+                                    bestBitrate = br
+                                    bestAudio = url
+                                    durMs = fmt.optString("approxDurationMs", "0").toLongOrNull() ?: 0L
+                                }
+                            }
+                        }
+                    }
+                    if (bestAudio.isNotEmpty()) {
+                        return PlayBundle(bestAudio, "", durMs)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        return null
+    }
+
     fun getPlayBundle(videoUrl: String): PlayBundle {
         init()
         val videoId = extractVideoId(videoUrl)
