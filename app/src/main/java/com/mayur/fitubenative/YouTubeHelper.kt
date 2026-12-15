@@ -529,6 +529,6 @@ object YouTubeHelper {
             related.addAll(searchSongs(radioQuery, singleTracksOnly = true))
         }
 
-        return PlayBundle(streamUrl, related.take(20), streamUa)
+        return PlayBundle((streamUrl ?: ""), related.take(20), streamUa)
     }
 }
